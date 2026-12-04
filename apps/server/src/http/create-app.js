@@ -11,6 +11,7 @@ import { createKeyFoldersRoutes } from '../routes/key-folders-routes.js'
 import { createSuggestionRoutes } from '../routes/suggestion-routes.js'
 import { createWatchLaterRoutes } from '../routes/watch-later-routes.js'
 import { createWorkspaceRoutes } from '../routes/workspace-routes.js'
+import { createBiliAuthErrorMiddleware, createBiliAuthRoutes } from '../routes/bili-auth-routes.js'
 import { createBasicAuthMiddleware } from './basic-auth.js'
 
 /**
@@ -39,6 +40,9 @@ export function createApp() {
     app.use('/api/items', createSuggestionRoutes())
     app.use('/api/items', createDecisionRoutes())
     app.use('/api/watch-later', createWatchLaterRoutes())
+    app.use('/api/bili-auth', createBiliAuthRoutes())
+
+    app.use(createBiliAuthErrorMiddleware())
 
     mountWebBuild(app)
 
