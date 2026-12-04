@@ -33,6 +33,10 @@ export function migrateDatabase() {
     }
 
     ensureMissingColumns(database)
+    // 索引必须等 ALTER 补列之后再建，否则旧库没有 target_folder_id 时启动会直接崩。
+    database.exec(
+        'CREATE INDEX IF NOT EXISTS idx_import_runs_target_folder ON import_runs(target_folder_id)'
+    )
     dropRetiredColumns(database)
     retireDeferredItemDecisions(database)
 

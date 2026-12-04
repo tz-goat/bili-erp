@@ -60,8 +60,7 @@ export const SCHEMA = {
             created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
         },
         indexes: [
-            'CREATE INDEX IF NOT EXISTS idx_import_runs_source_mid ON import_runs(source_mid)',
-            'CREATE INDEX IF NOT EXISTS idx_import_runs_target_folder ON import_runs(target_folder_id)'
+            'CREATE INDEX IF NOT EXISTS idx_import_runs_source_mid ON import_runs(source_mid)'
         ]
     },
 
