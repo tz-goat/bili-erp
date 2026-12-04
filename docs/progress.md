@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-11-26
+> 最后更新：2026-12-04
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：迭代 2 已收口。** 工作区可整理普通收藏夹，也可导入并处理稍后再看（本地转存）。下一步进入迭代 3：建议质量与空态 / 异常打磨。
+**当前节点：B 站扫码登录已落地（排在第 6 节写回 / 刷新之前）。** 下一步进入第 6 节：单夹刷新与 `sync_intents` 写回链路。
 
 ## 2. 前置：版本控制基线
 
@@ -104,6 +104,13 @@
 | 3.3 | 写回同步状态模型：`sync_intents` / `sync_attempts`（替代 `item_sync_status`） | 未开始 |
 | 3.4 | 错误提示、空态、异常链路打磨                                                  | 未开始 |
 
+## 5.5 B 站扫码登录（第 6 节前置）
+
+| #    | 步骤                                                                 | 契约 | 后端 | 前端 |
+| ---- | -------------------------------------------------------------------- | ---- | ---- | ---- |
+| 5.5.1 | 扫码登录：`/api/bili-auth`、凭据文件 `data/bili-credentials.json`、`-101`/`-111` 锁定 | — | 完成 | 完成 |
+| 5.5.2 | 顶栏「更新登录」、认证红叉、二维码弹窗（初始化与工作区共用）           | —    | —    | 完成 |
+
 ## 6. 导入与同步（跨迭代）
 
 > 导入侧边界口径见 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步落地设计见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
@@ -112,7 +119,7 @@
 | --- | ------------------------------------------------------------- | ---- | ------ | ------ |
 | 6.1 | 单收藏夹刷新（`POST /api/imports/folders/:folderId/refresh`） | 未定 | 未开始 | 未开始 |
 | 6.2 | 刷新结果可见，区分「空夹」与「刷新失败」                      | 未定 | 未开始 | 未开始 |
-| 6.3 | `sync_intents` / `sync_attempts` schema                       | 未定 | 未开始 | —      |
+| 6.3 | 写回同步状态模型：`sync_intents` / `sync_attempts` schema（含原迭代 3.3） | 未定 | 未开始 | — |
 | 6.4 | 只读叠加：列表按 `source` 事实渲染 + 意图标记                 | 未定 | 未开始 | 未开始 |
 | 6.5 | 写回执行器：单串行、FIFO、显式触发、保守重试                  | 未定 | 未开始 | —      |
 | 6.6 | 同步中心页（待同步 / 冲突 / 失败 / 历史）                     | 未定 | 未开始 | 未开始 |
@@ -141,3 +148,4 @@
 - **收藏夹说明完成态口径**：`purpose.trim()` 非空即完成。Agent 只草拟 `includeTopics` / `excludeTopics`。
 - **初始化表单边界**：表单提交时仍走现有 `PUT /api/folder-profiles/:folderId`，结构化字段统一传空值，避免此刻推翻接口结构
 - **写回与同步口径**：B 站为主权来源；一切写回先落成 `sync_intents`，人工触发、单串行、保守冲突；`pending` 意图只做只读叠加，不写进 `source_*`；`item_sync_status` 废弃，同步状态由意图派生（见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)）
+- **B 站登录态口径**：扫码整段 Cookie 写入 `data/bili-credentials.json` 后优先于 `.env`；`-101`/`-111` 置进程内锁定并返回 `bili_auth_required`；扫码成功不解锁前不自动续跑导入；操作历史日志由 6.6 `sync_attempts` 承载，不单开 ERP 日志页
