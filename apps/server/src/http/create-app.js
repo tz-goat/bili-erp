@@ -9,6 +9,7 @@ import { createFolderProfileRoutes } from '../routes/folder-profile-routes.js'
 import { createImportRoutes } from '../routes/import-routes.js'
 import { createKeyFoldersRoutes } from '../routes/key-folders-routes.js'
 import { createSuggestionRoutes } from '../routes/suggestion-routes.js'
+import { createSyncIntentRoutes } from '../routes/sync-intent-routes.js'
 import { createWatchLaterRoutes } from '../routes/watch-later-routes.js'
 import { createWorkspaceRoutes } from '../routes/workspace-routes.js'
 import { createBiliAuthErrorMiddleware, createBiliAuthRoutes } from '../routes/bili-auth-routes.js'
@@ -40,6 +41,8 @@ export function createApp() {
     app.use('/api/items', createSuggestionRoutes())
     app.use('/api/items', createDecisionRoutes())
     app.use('/api/watch-later', createWatchLaterRoutes())
+    // 写回意图独立成资源，执行只能经由 POST /run 显式触发。
+    app.use('/api/sync-intents', createSyncIntentRoutes())
     app.use('/api/bili-auth', createBiliAuthRoutes())
 
     app.use(createBiliAuthErrorMiddleware())

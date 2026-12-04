@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, beforeEach, describe, test } from 'node:test'
+
+import { BiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
+import { TABLES } from '../adapters/db/schema.js'
+
+const databasePath = path.join(os.tmpdir(), `pl-dashboard-sync-test-${crypto.randomUUID()}.sqlite`)
+process.env.SQLITE_DATABASE_PATH = databasePath
+
+const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
+const {
+    cancelSyncIntent,
+    createRenameFolderIntent,
+    retrySyncIntent,
+    runPendingSyncIntents
+} = await import('./sync-executor.js')
+
+const MID = '39640918'
+const NOW = '2026-12-04T02:00:00.000Z'
+const FOLDER_ID = 'folder_888'
+const SOURCE_FOLDER_ID = '888'
+const ORIGINAL_TITLE = '旧标题'
+const NEW_TITLE = '新标题'
+
+/** 不真实等待退避，同时记录被调用的次数。 */
+const noSleep = () => {
+    noSleep.calls += 1
+    return Promise.resolve()
+}
+noSleep.calls = 0
+
+/** 最小写入桩：info 决定读到的远端状态，editFolder 决定写入结果。 */
+function makeWriter({ info, editFolder }) {
+    return {
+        fetchFolderInfo: async () => (typeof info === 'function' ? info() : info),
+        editFolder: editFolder ?? (async () => ({}))
+    }
+}
+
+before(() => {
+    migrateDatabase()
+})
+
+beforeEach(() => {
+    const database = getDatabase()
+    database.prepare(`DELETE FROM ${TABLES.syncAttempts}`).run()
+    database.prepare(`DELETE FROM ${TABLES.syncIntents}`).run()
+    database.prepare(`DELETE FROM ${TABLES.sourceFolderItems}`).run()
+    database.prepare(`UPDATE ${TABLES.sourceFolders} SET latest_import_run_id = NULL`).run()
+    database.prepare(`DELETE FROM ${TABLES.importRuns}`).run()
+    database.prepare(`DELETE FROM ${TABLES.sourceFolders}`).run()
+    database.prepare(`DELETE FROM ${TABLES.sourceItems}`).run()
+
+    database.prepare(`
+        INSERT INTO ${TABLES.sourceFolders} (
+            id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
+        ) VALUES ($id, $mid, $sourceFolderId, $title, 0, 0, $now, $now)
+    `).run({ id: FOLDER_ID, mid: MID, sourceFolderId: SOURCE_FOLDER_ID, title: ORIGINAL_TITLE, now: NOW })
+
+    noSleep.calls = 0
+})
+
+after(() => {
+    getDatabase().close()
+    for (const suffix of ['', '-wal', '-shm']) {
+        fs.rmSync(`${databasePath}${suffix}`, { force: true })
+    }
+})
+
+describe('createRenameFolderIntent', () => {
+    test('同一收藏夹重复提交时复用已有 pending 意图', () => {
+        const first = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        const second = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: '又一个名字' } })
+
+        assert.equal(first.created, true)
+        assert.equal(second.created, false)
+        assert.equal(second.intentId, first.intentId)
+        assert.equal(countIntents(), 1)
+    })
+
+    test('标题未变且未指定其它字段时拒绝入队', () => {
+        const result = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: ORIGINAL_TITLE } })
+
+        assert.equal(result.error, 'nothing_to_change')
+        assert.equal(countIntents(), 0)
+    })
+})
+
+describe('runPendingSyncIntents', () => {
+    test('正常改名：写入成功后 intent 置 succeeded，并回写 source_folders.title', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        const calls = []
+        const writer = makeWriter({
+            info: { title: ORIGINAL_TITLE, intro: '说明文字', attr: 0 },
+            editFolder: async (args) => {
+                calls.push(args)
+                return {}
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.succeeded, 1)
+        assert.equal(calls.length, 1)
+        assert.equal(calls[0].title, NEW_TITLE)
+        assert.equal(calls[0].intro, '说明文字', '未指定 intro 时沿用远端当前值，避免被清空')
+        assert.equal(calls[0].privacy, undefined, '未指定 privacy 时不下发该字段')
+
+        assert.equal(readIntent().status, 'succeeded')
+        assert.equal(readIntent().resolution, 'applied')
+        assert.equal(readFolderTitle(), NEW_TITLE)
+    })
+
+    test('远端已是目标标题时判 already_at_target，且不发起写入', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        let writeCount = 0
+        const writer = makeWriter({
+            info: { title: NEW_TITLE, intro: '' },
+            editFolder: async () => {
+                writeCount += 1
+                return {}
+            }
+        })
+
+        await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(writeCount, 0)
+        assert.equal(readIntent().status, 'succeeded')
+        assert.equal(readIntent().resolution, 'already_at_target')
+    })
+
+    test('远端标题与基线不一致时判 conflict，停手且不写入', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        let writeCount = 0
+        const writer = makeWriter({
+            info: { title: '别人改过的名字', intro: '' },
+            editFolder: async () => {
+                writeCount += 1
+                return {}
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.conflict, 1)
+        assert.equal(summary.stopped, true)
+        assert.equal(writeCount, 0)
+        assert.equal(readIntent().status, 'conflict')
+        assert.equal(readFolderTitle(), ORIGINAL_TITLE, '冲突时本地不回写')
+    })
+
+    test('命中 412 限流：置 failed，不重试，并中止本轮', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        let fetchCount = 0
+        const writer = makeWriter({
+            info: async () => {
+                fetchCount += 1
+                throw new Error('upstream http 412')
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.failed, 1)
+        assert.equal(summary.stopReason, 'upstream_throttled')
+        assert.equal(fetchCount, 1)
+        assert.equal(readIntent().status, 'failed')
+    })
+
+    test('登录失效（BiliAuthRequiredError）：置 failed 并中止，不重试', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        const writer = makeWriter({
+            info: async () => {
+                throw new BiliAuthRequiredError('账号未登录')
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.stopReason, 'bili_auth_required')
+        assert.equal(readIntent().status, 'failed')
+    })
+
+    test('网络抖动后重试成功，attempt_count 与 sync_attempts 行数一致', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        let fetchCount = 0
+        const writer = makeWriter({
+            info: async () => {
+                fetchCount += 1
+                if (fetchCount === 1) {
+                    throw new Error('fetch failed')
+                }
+                return { title: ORIGINAL_TITLE, intro: '' }
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.succeeded, 1)
+        assert.equal(noSleep.calls, 1)
+        assert.equal(readIntent().attempt_count, 2)
+        assert.equal(countAttempts(), 2)
+    })
+
+    test('同一时刻第二次触发返回 sync_run_already_running', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        let release
+        const gate = new Promise((resolve) => { release = resolve })
+        const writer = makeWriter({
+            info: async () => {
+                await gate
+                return { title: ORIGINAL_TITLE, intro: '' }
+            }
+        })
+
+        const firstRun = runPendingSyncIntents({ writer, sleepFn: noSleep })
+        const secondRun = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(secondRun.error, 'sync_run_already_running')
+
+        release()
+        const firstSummary = await firstRun
+        assert.equal(firstSummary.succeeded, 1)
+    })
+
+    test('存在运行中的导入时拒绝触发', async () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        getDatabase().prepare(`
+            INSERT INTO ${TABLES.importRuns} (id, source_mid, status, started_at)
+            VALUES ('run_busy', $mid, 'running', $now)
+        `).run({ mid: MID, now: NOW })
+
+        const result = await runPendingSyncIntents({ writer: makeWriter({ info: {} }), sleepFn: noSleep })
+
+        assert.equal(result.error, 'import_running')
+        assert.equal(readIntent().status, 'pending')
+    })
+
+    test('失败后剩余 pending 保持原样，等待下一次显式触发', async () => {
+        const secondFolderId = 'folder_999'
+        getDatabase().prepare(`
+            INSERT INTO ${TABLES.sourceFolders} (
+                id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
+            ) VALUES ($id, $mid, '999', '另一夹', 0, 1, $now, $now)
+        `).run({ id: secondFolderId, mid: MID, now: NOW })
+
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        createRenameFolderIntent({ folderId: secondFolderId, input: { title: '另一夹新名' } })
+
+        const writer = makeWriter({
+            info: async () => {
+                throw new Error('upstream http 412')
+            }
+        })
+
+        await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        const statuses = getDatabase().prepare(`
+            SELECT status FROM ${TABLES.syncIntents} ORDER BY created_at ASC
+        `).all().map((row) => row.status)
+
+        assert.deepEqual(statuses, ['failed', 'pending'])
+    })
+
+    test('retry 只允许 failed 回到 pending；cancel 只允许 pending', async () => {
+        const { intentId } = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+
+        assert.equal(retrySyncIntent(intentId).error, 'sync_intent_not_actionable')
+        assert.equal(cancelSyncIntent(intentId).ok, true)
+        assert.equal(readIntent().status, 'cancelled')
+    })
+})
+
+function readIntent() {
+    return getDatabase().prepare(`SELECT * FROM ${TABLES.syncIntents} LIMIT 1`).get()
+}
+
+function readFolderTitle() {
+    return getDatabase().prepare(`SELECT title FROM ${TABLES.sourceFolders} WHERE id = ?`).get(FOLDER_ID).title
+}
+
+function countIntents() {
+    return getDatabase().prepare(`SELECT COUNT(*) AS total FROM ${TABLES.syncIntents}`).get().total
+}
+
+function countAttempts() {
+    return getDatabase().prepare(`SELECT COUNT(*) AS total FROM ${TABLES.syncAttempts}`).get().total
+}

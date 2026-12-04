@@ -1,0 +1,382 @@
+import crypto from 'node:crypto'
+
+import * as defaultWriter from '../adapters/bili/fav-write.js'
+import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
+import { getRetryDelayMs, isRetryableBiliError, isThrottledBiliError, sleep } from '../adapters/bili/request-pacing.js'
+import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
+import { TABLES } from '../adapters/db/schema.js'
+import {
+    parseRenameFolderInput,
+    SYNC_ERROR_CODE,
+    SYNC_FOLDER_NOT_FOUND,
+    SYNC_IMPORT_RUNNING,
+    SYNC_INTENT_NOT_ACTIONABLE,
+    SYNC_INTENT_NOT_FOUND,
+    SYNC_INTENT_OP_TYPE,
+    SYNC_INTENT_STATUS,
+    SYNC_NOTHING_TO_CHANGE,
+    SYNC_RUN_ALREADY_RUNNING
+} from '../domain/sync-intent.js'
+
+/** 网络抖动类错误的最大尝试次数；改名是 set 语义，重试安全。 */
+const MAX_NETWORK_ATTEMPTS = 3
+
+/** 全局单串行：同一进程内同一时刻只允许一轮写回。 */
+let activeRun = null
+
+/**
+ * 创建一条 rename_folder 意图，只入队，不执行。
+ * 同一收藏夹已有 pending / running 意图时直接返回既有记录（幂等键去重）。
+ */
+export function createRenameFolderIntent({ folderId, input }) {
+    migrateDatabase()
+
+    const parsed = parseRenameFolderInput(input)
+    if (parsed.error) {
+        return { error: parsed.error }
+    }
+
+    const database = getDatabase()
+    const folder = database.prepare(`
+        SELECT id, source_folder_id, title
+        FROM ${TABLES.sourceFolders}
+        WHERE id = $folderId
+    `).get({ folderId })
+
+    if (!folder) {
+        return { error: SYNC_FOLDER_NOT_FOUND }
+    }
+
+    const payload = {
+        folderId,
+        mediaId: folder.source_folder_id,
+        ...parsed.value
+    }
+
+    if (payload.title === folder.title && payload.intro === undefined && payload.privacy === undefined) {
+        return { error: SYNC_NOTHING_TO_CHANGE }
+    }
+
+    const idempotencyKey = `${SYNC_INTENT_OP_TYPE.renameFolder}:${folderId}`
+    const existing = database.prepare(`
+        SELECT id, status
+        FROM ${TABLES.syncIntents}
+        WHERE idempotency_key = $idempotencyKey
+          AND status IN ('pending', 'running')
+        LIMIT 1
+    `).get({ idempotencyKey })
+
+    if (existing) {
+        return { created: false, intentId: existing.id }
+    }
+
+    const now = nowIsoString()
+    const intentId = `intent_${crypto.randomUUID()}`
+
+    database.prepare(`
+        INSERT INTO ${TABLES.syncIntents} (
+            id, op_type, payload_json, baseline_json, status, idempotency_key,
+            attempt_count, created_at, updated_at
+        ) VALUES (
+            $id, $opType, $payloadJson, $baselineJson, $status, $idempotencyKey,
+            0, $now, $now
+        )
+    `).run({
+        id: intentId,
+        opType: SYNC_INTENT_OP_TYPE.renameFolder,
+        payloadJson: JSON.stringify(payload),
+        baselineJson: JSON.stringify({ title: folder.title }),
+        status: SYNC_INTENT_STATUS.pending,
+        idempotencyKey,
+        now
+    })
+
+    return { created: true, intentId }
+}
+
+/**
+ * 显式触发：按创建时间 FIFO 串行执行所有 pending 意图。
+ * 失败 / 冲突 / 限流 / 鉴权任一出现即停止本轮，剩余 pending 保持原样等待人工再次触发。
+ */
+export async function runPendingSyncIntents({ writer = defaultWriter, sleepFn = sleep } = {}) {
+    migrateDatabase()
+
+    if (activeRun) {
+        return { error: SYNC_RUN_ALREADY_RUNNING }
+    }
+
+    if (hasRunningImport()) {
+        return { error: SYNC_IMPORT_RUNNING }
+    }
+
+    activeRun = executeQueue({ writer, sleepFn })
+
+    try {
+        return await activeRun
+    } finally {
+        activeRun = null
+    }
+}
+
+async function executeQueue({ writer, sleepFn }) {
+    const summary = { succeeded: 0, failed: 0, conflict: 0, stopped: false, stopReason: null }
+    const pendingIntents = getDatabase().prepare(`
+        SELECT id, payload_json, baseline_json
+        FROM ${TABLES.syncIntents}
+        WHERE status = $status
+        ORDER BY created_at ASC, id ASC
+    `).all({ status: SYNC_INTENT_STATUS.pending })
+
+    for (const intent of pendingIntents) {
+        const outcome = await executeIntent({ intent, writer, sleepFn })
+
+        if (outcome.status === SYNC_INTENT_STATUS.succeeded) {
+            summary.succeeded += 1
+            continue
+        }
+
+        if (outcome.status === SYNC_INTENT_STATUS.conflict) {
+            summary.conflict += 1
+        } else {
+            summary.failed += 1
+        }
+
+        summary.stopped = true
+        summary.stopReason = outcome.errorCode
+        break
+    }
+
+    return summary
+}
+
+async function executeIntent({ intent, writer, sleepFn }) {
+    const payload = JSON.parse(intent.payload_json)
+    const baseline = JSON.parse(intent.baseline_json)
+
+    markIntentRunning(intent.id)
+
+    for (let networkAttempt = 1; ; networkAttempt += 1) {
+        const attemptNo = bumpAttemptCount(intent.id)
+        const attemptId = startAttempt({ intentId: intent.id, attemptNo })
+
+        try {
+            const outcome = await performRenameFolder({ payload, baseline, writer })
+
+            if (outcome.conflict) {
+                finishAttempt(attemptId, { status: 'conflict', errorCode: SYNC_ERROR_CODE.baselineMismatch })
+                finishIntent(intent.id, {
+                    status: SYNC_INTENT_STATUS.conflict,
+                    resolution: null
+                })
+                return { status: SYNC_INTENT_STATUS.conflict, errorCode: SYNC_ERROR_CODE.baselineMismatch }
+            }
+
+            finishAttempt(attemptId, { status: 'succeeded' })
+            applySuccessToSource({ payload })
+            finishIntent(intent.id, {
+                status: SYNC_INTENT_STATUS.succeeded,
+                resolution: outcome.resolution
+            })
+            return { status: SYNC_INTENT_STATUS.succeeded }
+        } catch (error) {
+            const errorCode = classifyError(error)
+            finishAttempt(attemptId, { status: 'failed', errorCode, errorMessage: error.message })
+
+            // 网络抖动可重试；限流、鉴权、业务错误一律不重试
+            if (errorCode === SYNC_ERROR_CODE.network && networkAttempt < MAX_NETWORK_ATTEMPTS) {
+                await sleepFn(getRetryDelayMs(networkAttempt))
+                continue
+            }
+
+            finishIntent(intent.id, { status: SYNC_INTENT_STATUS.failed, resolution: null })
+            return { status: SYNC_INTENT_STATUS.failed, errorCode }
+        }
+    }
+}
+
+/**
+ * 执行前先重读远端：
+ * 1. 远端已是目标标题 → 目标态已达成，不写，判 already_at_target；
+ * 2. 远端标题与基线不一致 → 外部已改动，判冲突，停手；
+ * 3. 否则发起写入，intro 未指定时沿用远端当前值，避免被清空。
+ */
+async function performRenameFolder({ payload, baseline, writer }) {
+    const info = await writer.fetchFolderInfo(payload.mediaId)
+
+    if (info.title === payload.title) {
+        return { resolution: 'already_at_target' }
+    }
+
+    if (info.title !== baseline.title) {
+        return { conflict: true }
+    }
+
+    await writer.editFolder({
+        mediaId: payload.mediaId,
+        title: payload.title,
+        intro: payload.intro ?? info.intro ?? '',
+        privacy: payload.privacy
+    })
+
+    return { resolution: 'applied' }
+}
+
+function applySuccessToSource({ payload }) {
+    withTransaction((database) => {
+        database.prepare(`
+            UPDATE ${TABLES.sourceFolders}
+            SET title = $title, updated_at = $now
+            WHERE id = $folderId
+        `).run({
+            title: payload.title,
+            now: nowIsoString(),
+            folderId: payload.folderId
+        })
+    })
+}
+
+export function retrySyncIntent(intentId) {
+    migrateDatabase()
+
+    const result = getDatabase().prepare(`
+        UPDATE ${TABLES.syncIntents}
+        SET status = 'pending', updated_at = $now
+        WHERE id = $intentId AND status = 'failed'
+    `).run({ intentId, now: nowIsoString() })
+
+    return resolveMutationResult(intentId, result.changes)
+}
+
+export function cancelSyncIntent(intentId) {
+    migrateDatabase()
+
+    const result = getDatabase().prepare(`
+        UPDATE ${TABLES.syncIntents}
+        SET status = 'cancelled', finished_at = $now, updated_at = $now
+        WHERE id = $intentId AND status IN ('pending', 'conflict')
+    `).run({ intentId, now: nowIsoString() })
+
+    return resolveMutationResult(intentId, result.changes)
+}
+
+export function listSyncIntents({ limit = 100 } = {}) {
+    migrateDatabase()
+
+    return getDatabase().prepare(`
+        SELECT
+            i.id,
+            i.op_type,
+            i.status,
+            i.resolution,
+            i.payload_json,
+            i.attempt_count,
+            i.created_at,
+            i.updated_at,
+            i.finished_at,
+            (
+                SELECT a.error_message
+                FROM ${TABLES.syncAttempts} AS a
+                WHERE a.intent_id = i.id AND a.error_code IS NOT NULL
+                ORDER BY a.attempt_no DESC
+                LIMIT 1
+            ) AS last_error_message
+        FROM ${TABLES.syncIntents} AS i
+        ORDER BY i.created_at DESC, i.id DESC
+        LIMIT $limit
+    `).all({ limit })
+}
+
+function resolveMutationResult(intentId, changes) {
+    if (changes > 0) {
+        return { ok: true, intentId }
+    }
+
+    const row = getDatabase().prepare(`
+        SELECT id FROM ${TABLES.syncIntents} WHERE id = $intentId
+    `).get({ intentId })
+
+    return row
+        ? { error: SYNC_INTENT_NOT_ACTIONABLE, intentId }
+        : { error: SYNC_INTENT_NOT_FOUND, intentId }
+}
+
+function classifyError(error) {
+    if (isBiliAuthRequiredError(error)) {
+        return SYNC_ERROR_CODE.authRequired
+    }
+
+    if (isThrottledBiliError(error)) {
+        return SYNC_ERROR_CODE.throttled
+    }
+
+    if (isRetryableBiliError(error)) {
+        return SYNC_ERROR_CODE.network
+    }
+
+    return SYNC_ERROR_CODE.business
+}
+
+function hasRunningImport() {
+    const row = getDatabase().prepare(`
+        SELECT 1 AS hit FROM ${TABLES.importRuns}
+        WHERE status = 'running'
+        LIMIT 1
+    `).get()
+
+    return Boolean(row)
+}
+
+function markIntentRunning(intentId) {
+    getDatabase().prepare(`
+        UPDATE ${TABLES.syncIntents}
+        SET status = 'running', updated_at = $now
+        WHERE id = $intentId
+    `).run({ intentId, now: nowIsoString() })
+}
+
+function bumpAttemptCount(intentId) {
+    getDatabase().prepare(`
+        UPDATE ${TABLES.syncIntents}
+        SET attempt_count = attempt_count + 1, updated_at = $now
+        WHERE id = $intentId
+    `).run({ intentId, now: nowIsoString() })
+
+    const row = getDatabase().prepare(`
+        SELECT attempt_count FROM ${TABLES.syncIntents} WHERE id = $intentId
+    `).get({ intentId })
+
+    return row.attempt_count
+}
+
+function startAttempt({ intentId, attemptNo }) {
+    const attemptId = `attempt_${crypto.randomUUID()}`
+
+    getDatabase().prepare(`
+        INSERT INTO ${TABLES.syncAttempts} (id, intent_id, attempt_no, status, started_at)
+        VALUES ($id, $intentId, $attemptNo, 'running', $now)
+    `).run({ id: attemptId, intentId, attemptNo, now: nowIsoString() })
+
+    return attemptId
+}
+
+function finishAttempt(attemptId, { status, errorCode = null, errorMessage = null }) {
+    getDatabase().prepare(`
+        UPDATE ${TABLES.syncAttempts}
+        SET status = $status, error_code = $errorCode, error_message = $errorMessage, finished_at = $now
+        WHERE id = $attemptId
+    `).run({ attemptId, status, errorCode, errorMessage, now: nowIsoString() })
+}
+
+function finishIntent(intentId, { status, resolution }) {
+    const now = nowIsoString()
+
+    getDatabase().prepare(`
+        UPDATE ${TABLES.syncIntents}
+        SET status = $status, resolution = $resolution, finished_at = $now, updated_at = $now
+        WHERE id = $intentId
+    `).run({ intentId, status, resolution, now })
+}
+
+function nowIsoString() {
+    return new Date().toISOString()
+}

@@ -41,3 +41,45 @@ export const ACTIVE_SYNC_INTENT_STATUSES = new Set([
     SYNC_INTENT_STATUS.running,
     SYNC_INTENT_STATUS.conflict
 ])
+
+/** 写入 sync_attempts.error_code 的归类，执行器与前端共用这一套口径。 */
+export const SYNC_ERROR_CODE = {
+    authRequired: 'bili_auth_required',
+    throttled: 'upstream_throttled',
+    network: 'network_error',
+    baselineMismatch: 'baseline_mismatch',
+    business: 'upstream_business_error'
+}
+
+export const SYNC_RUN_ALREADY_RUNNING = 'sync_run_already_running'
+export const SYNC_IMPORT_RUNNING = 'import_running'
+export const SYNC_INTENT_NOT_FOUND = 'sync_intent_not_found'
+export const SYNC_INTENT_NOT_ACTIONABLE = 'sync_intent_not_actionable'
+export const SYNC_FOLDER_NOT_FOUND = 'folder_not_found'
+export const SYNC_NOTHING_TO_CHANGE = 'nothing_to_change'
+
+/**
+ * 校验 rename_folder 的入参。intro / privacy 未传表示「不改」，执行时从当前快照补全。
+ */
+export function parseRenameFolderInput(input = {}) {
+    const title = typeof input.title === 'string' ? input.title.trim() : ''
+    if (!title) {
+        return { error: 'title_required' }
+    }
+
+    const payload = { title }
+
+    if (input.intro !== undefined) {
+        payload.intro = String(input.intro)
+    }
+
+    if (input.privacy !== undefined) {
+        const privacy = Number(input.privacy)
+        if (privacy !== 0 && privacy !== 1) {
+            return { error: 'invalid_privacy' }
+        }
+        payload.privacy = privacy
+    }
+
+    return { value: payload }
+}
