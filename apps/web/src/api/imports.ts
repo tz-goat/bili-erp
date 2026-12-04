@@ -32,3 +32,23 @@ export function startImport(scope: ImportScope = 'all') {
 export function fetchImportRun(runId: string) {
     return request<ImportRunDetail>(`/api/imports/${encodeURIComponent(runId)}`)
 }
+
+export type FolderRefreshOutcome = 'ok' | 'ok_empty' | 'failed'
+
+export type FolderRefreshResult = {
+    runId: string
+    folderId: string
+    outcome: FolderRefreshOutcome
+    itemCount: number
+    startedAt: string
+    finishedAt: string
+    errorMessage: string | null
+}
+
+/** 单收藏夹刷新：同步执行，只读上游。 */
+export function refreshFolder(folderId: string) {
+    return request<FolderRefreshResult>(
+        `/api/imports/folders/${encodeURIComponent(folderId)}/refresh`,
+        { method: 'POST', body: JSON.stringify({}) }
+    )
+}

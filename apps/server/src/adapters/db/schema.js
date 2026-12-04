@@ -18,7 +18,9 @@ export const TABLES = {
     itemSuggestions: 'item_suggestions',
     itemDecisions: 'item_decisions',
     itemSyncStatus: 'item_sync_status',
-    watchLaterState: 'watch_later_state'
+    watchLaterState: 'watch_later_state',
+    syncIntents: 'sync_intents',
+    syncAttempts: 'sync_attempts'
 }
 
 /**
@@ -28,6 +30,9 @@ export const ENUMS = {
     importStatus: ['running', 'completed', 'failed'],
     suggestionDecisionStatus: ['pending', 'confirmed'],
     syncStatus: ['not_synced', 'synced', 'sync_failed'],
+    syncIntentStatus: ['pending', 'running', 'succeeded', 'failed', 'conflict', 'cancelled'],
+    syncIntentOpType: ['rename_folder', 'delete_folder', 'move', 'copy', 'add', 'remove'],
+    syncIntentResolution: ['applied', 'already_at_target'],
     watchLaterStatus: ['pending', 'transferred', 'deferred'],
     suggestionGeneratedBy: ['rules', 'hybrid', 'ai'],
     suggestionContextType: ['folder', 'watch_later']
@@ -50,10 +55,14 @@ export const SCHEMA = {
             folder_count: 'INTEGER NOT NULL DEFAULT 0',
             item_count: 'INTEGER NOT NULL DEFAULT 0',
             watch_later_item_count: 'INTEGER',
+            target_folder_id: 'TEXT REFERENCES source_folders(id)',
             error_message: 'TEXT',
             created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
         },
-        indexes: ['CREATE INDEX IF NOT EXISTS idx_import_runs_source_mid ON import_runs(source_mid)']
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_import_runs_source_mid ON import_runs(source_mid)',
+            'CREATE INDEX IF NOT EXISTS idx_import_runs_target_folder ON import_runs(target_folder_id)'
+        ]
     },
 
     [TABLES.sourceFolders]: {
@@ -250,6 +259,47 @@ export const SCHEMA = {
         },
         indexes: [
             'CREATE INDEX IF NOT EXISTS idx_watch_later_state_status ON watch_later_state(status)'
+        ]
+    },
+
+    [TABLES.syncIntents]: {
+        purpose: '写回平台的显式意图队列',
+        columns: {
+            id: 'TEXT PRIMARY KEY',
+            op_type: "TEXT NOT NULL CHECK (op_type IN ('rename_folder', 'delete_folder', 'move', 'copy', 'add', 'remove'))",
+            payload_json: 'TEXT NOT NULL',
+            baseline_json: 'TEXT',
+            status: "TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'conflict', 'cancelled'))",
+            resolution: "TEXT CHECK (resolution IS NULL OR resolution IN ('applied', 'already_at_target'))",
+            idempotency_key: 'TEXT NOT NULL',
+            attempt_count: 'INTEGER NOT NULL DEFAULT 0',
+            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            finished_at: 'TEXT'
+        },
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_sync_intents_status ON sync_intents(status)',
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_intents_idempotency_active ON sync_intents(idempotency_key) WHERE status IN ('pending', 'running')"
+        ]
+    },
+
+    [TABLES.syncAttempts]: {
+        purpose: '单次意图执行尝试记录',
+        columns: {
+            id: 'TEXT PRIMARY KEY',
+            intent_id: 'TEXT NOT NULL REFERENCES sync_intents(id)',
+            attempt_no: 'INTEGER NOT NULL',
+            status: "TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'conflict'))",
+            error_code: 'TEXT',
+            error_message: 'TEXT',
+            started_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            finished_at: 'TEXT'
+        },
+        constraints: [
+            'UNIQUE (intent_id, attempt_no)'
+        ],
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_sync_attempts_intent ON sync_attempts(intent_id)'
         ]
     }
 }

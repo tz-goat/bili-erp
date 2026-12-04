@@ -3,6 +3,7 @@ import { getDatabase, migrateDatabase } from '../adapters/db/sqlite.js'
 import { TABLES } from '../adapters/db/schema.js'
 import { ITEM_DECISION_STATUS } from '../domain/item-decision.js'
 import { WATCH_LATER_STATUS } from '../domain/watch-later.js'
+import { deriveItemSyncMap } from './get-sync-overlay.js'
 import { formatDateTime } from './format-datetime.js'
 import {
     createEmptySuggestionSummary,
@@ -53,6 +54,11 @@ function buildFolderView({ containerId, filters, mid }) {
     const total = countFolderItems({ containerId, keyword: normalizedFilters.keyword })
     const itemRows = listFolderItemRows({ containerId, filters: normalizedFilters })
     const suggestionSummaries = listLatestSuggestionSummaries(itemRows.map((row) => row.id))
+    const syncDerived = deriveItemSyncMap({
+        database: getDatabase(),
+        containerId,
+        itemIds: itemRows.map((row) => row.id)
+    })
     const container = mapFolderContainerRow(containerRow)
 
     return createEmptyWorkspaceView({
@@ -63,7 +69,8 @@ function buildFolderView({ containerId, filters, mid }) {
             items: itemRows.map((row) => mapItemRow(row, {
                 container,
                 suggestionSummary: suggestionSummaries.get(row.id),
-                watchLater: null
+                watchLater: null,
+                syncDerived: syncDerived.get(row.id)
             })),
             pagination: buildPagination(normalizedFilters, total)
         }
@@ -75,6 +82,11 @@ function buildWatchLaterView({ filters }) {
     const total = countWatchLaterItems({ keyword: normalizedFilters.keyword })
     const itemRows = listWatchLaterItemRows({ filters: normalizedFilters })
     const suggestionSummaries = listLatestSuggestionSummaries(itemRows.map((row) => row.id))
+    const syncDerived = deriveItemSyncMap({
+        database: getDatabase(),
+        containerId: WORKSPACE_CONTAINER_TYPES.watchLater,
+        itemIds: itemRows.map((row) => row.id)
+    })
     const container = {
         id: WORKSPACE_CONTAINER_TYPES.watchLater,
         type: WORKSPACE_CONTAINER_TYPES.watchLater,
@@ -101,6 +113,7 @@ function buildWatchLaterView({ filters }) {
             items: itemRows.map((row) => mapItemRow(row, {
                 container,
                 suggestionSummary: suggestionSummaries.get(row.id),
+                syncDerived: syncDerived.get(row.id),
                 watchLater: {
                     status: row.watch_later_status || WATCH_LATER_STATUS.pending,
                     processedAt: formatDateTime(row.watch_later_processed_at)
@@ -224,16 +237,12 @@ function listFolderItemRows({ containerId, filters }) {
             d.chosen_folder_id,
             cf.title AS chosen_folder_title,
             d.updated_at AS decision_updated_at,
-            ss.status AS sync_status,
-            ss.target_folder_id AS sync_target_folder_id,
-            ss.last_attempted_at AS sync_last_attempted_at,
             NULL AS watch_later_status,
             NULL AS watch_later_processed_at
         FROM ${TABLES.sourceFolderItems} AS sfi
         JOIN ${TABLES.sourceItems} AS i ON i.id = sfi.item_id
         LEFT JOIN ${TABLES.itemDecisions} AS d ON d.item_id = i.id
         LEFT JOIN ${TABLES.sourceFolders} AS cf ON cf.id = d.chosen_folder_id
-        LEFT JOIN ${TABLES.itemSyncStatus} AS ss ON ss.item_id = i.id
         ${scope.where}
         ORDER BY ${sortColumn} ${sortDirection}, sfi.rowid DESC
         LIMIT $pageSize OFFSET $offset
@@ -316,9 +325,6 @@ function listWatchLaterItemRows({ filters }) {
             d.chosen_folder_id,
             cf.title AS chosen_folder_title,
             d.updated_at AS decision_updated_at,
-            ss.status AS sync_status,
-            ss.target_folder_id AS sync_target_folder_id,
-            ss.last_attempted_at AS sync_last_attempted_at,
             COALESCE(wls.status, $pendingStatus) AS watch_later_status,
             wls.processed_at AS watch_later_processed_at
         FROM ${TABLES.sourceWatchLaterItems} AS swl
@@ -326,7 +332,6 @@ function listWatchLaterItemRows({ filters }) {
         LEFT JOIN ${TABLES.watchLaterState} AS wls ON wls.item_id = swl.item_id
         LEFT JOIN ${TABLES.itemDecisions} AS d ON d.item_id = i.id
         LEFT JOIN ${TABLES.sourceFolders} AS cf ON cf.id = d.chosen_folder_id
-        LEFT JOIN ${TABLES.itemSyncStatus} AS ss ON ss.item_id = i.id
         ${scope.where}
         ORDER BY ${sortColumn} ${sortDirection}, swl.rowid DESC
         LIMIT $pageSize OFFSET $offset
@@ -405,7 +410,7 @@ function listLatestSuggestionSummaries(itemIds) {
     }))
 }
 
-function mapItemRow(row, { container, suggestionSummary, watchLater }) {
+function mapItemRow(row, { container, suggestionSummary, watchLater, syncDerived }) {
     return createWorkspaceItemRow({
         id: row.id,
         sourceVideoId: row.source_video_id,
@@ -432,16 +437,30 @@ function mapItemRow(row, { container, suggestionSummary, watchLater }) {
             updatedAt: formatDateTime(row.decision_updated_at)
         },
         suggestionSummary: suggestionSummary || createEmptySuggestionSummary(),
-        sync: {
-            status: row.sync_status || 'not_synced',
-            targetFolderId: row.sync_target_folder_id,
-            lastAttemptedAt: formatDateTime(row.sync_last_attempted_at)
-        },
+        sync: mapDerivedSync(syncDerived),
         watchLater: watchLater || {
             status: null,
             processedAt: null
         }
     })
+}
+
+function mapDerivedSync(syncDerived) {
+    if (!syncDerived) {
+        return {
+            status: 'not_synced',
+            targetFolderId: null,
+            lastAttemptedAt: null,
+            overlayMarks: []
+        }
+    }
+
+    return {
+        status: syncDerived.status,
+        targetFolderId: syncDerived.targetFolderId,
+        lastAttemptedAt: formatDateTime(syncDerived.lastAttemptedAt),
+        overlayMarks: syncDerived.overlayMarks || []
+    }
 }
 
 function normalizeFilters(filters = {}) {

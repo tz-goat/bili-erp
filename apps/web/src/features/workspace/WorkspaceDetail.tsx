@@ -7,6 +7,8 @@ import {
     Empty,
     Input,
     message,
+    Switch,
+    Tooltip,
     Pagination,
     Popconfirm,
     Space,
@@ -17,6 +19,7 @@ import {
 import type { TableProps } from 'antd'
 import type { CSSProperties } from 'react'
 
+import { refreshFolder } from '../../api/imports'
 import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
 import { transferWatchLaterItem } from '../../api/watch-later'
@@ -71,6 +74,12 @@ const DECISION_LABEL: Record<DecisionStatus, string> = {
 const DECISION_COLOR: Record<DecisionStatus, string> = {
     pending: 'default',
     confirmed: 'green'
+}
+
+const SYNC_OVERLAY_LABEL: Record<string, string> = {
+    pending_move_out: '待移出',
+    pending_move_in: '待加入',
+    conflict: '冲突'
 }
 
 type ColumnActions = {
@@ -200,6 +209,27 @@ function createColumns(
             )
         },
         {
+            title: '同步标记',
+            key: 'syncOverlay',
+            width: 120,
+            render: (_, item) => {
+                const marks = item.sync.overlayMarks ?? []
+                if (marks.length === 0) {
+                    return <Typography.Text type="secondary">—</Typography.Text>
+                }
+
+                return (
+                    <Space size={4} wrap>
+                        {marks.map((mark) => (
+                            <Tag key={mark} color={mark === 'conflict' ? 'red' : 'gold'}>
+                                {SYNC_OVERLAY_LABEL[mark] ?? mark}
+                            </Tag>
+                        ))}
+                    </Space>
+                )
+            }
+        },
+        {
             title: '建议摘要',
             key: 'suggestion',
             width: 180,
@@ -265,6 +295,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [confirmingFolderId, setConfirmingFolderId] = useState<string | null>(null)
     const [transferItem, setTransferItem] = useState<WorkspaceViewItem | null>(null)
     const [transferring, setTransferring] = useState(false)
+    const [refreshingFolder, setRefreshingFolder] = useState(false)
+    const [includePendingSync, setIncludePendingSync] = useState(false)
 
     const { view, loading, error, reload } = useWorkspaceView(container?.id ?? null, {
         page,
@@ -372,6 +404,32 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         }
     }
 
+    const handleRefreshFolder = async () => {
+        if (container.type !== 'folder') {
+            return
+        }
+
+        setRefreshingFolder(true)
+        try {
+            const result = await refreshFolder(container.id)
+
+            if (result.outcome === 'ok') {
+                message.success(`刷新完成，共 ${result.itemCount} 条收藏项`)
+            } else if (result.outcome === 'ok_empty') {
+                message.info('刷新完成：当前为空收藏夹')
+            } else {
+                message.error(result.errorMessage ?? '刷新失败，本地快照未改动')
+            }
+
+            reload()
+            onSidebarReload()
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : '刷新失败')
+        } finally {
+            setRefreshingFolder(false)
+        }
+    }
+
     const handleConfirmCandidate = async (candidate: SuggestionCandidate) => {
         if (!suggestionModal) {
             return
@@ -400,6 +458,11 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                     {container.title}
                 </Typography.Title>
                 <Space size={8}>
+                    {container.type === 'folder' && (
+                        <Button size="small" loading={refreshingFolder} onClick={handleRefreshFolder}>
+                            刷新
+                        </Button>
+                    )}
                     {isKeyFolder ? (
                         <>
                             <Button size="small" onClick={() => setProfileOpen(true)}>
@@ -465,7 +528,20 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             <Card
                 title={isWatchLater ? '待处理项' : '收藏项'}
                 extra={
-                    <Input.Search
+                    <Space>
+                        {!isWatchLater && !isKeyFolder && (
+                            <Tooltip title="写回链路未接入前仅展示标记，暂不支持展开待同步虚拟行">
+                                <Switch
+                                    size="small"
+                                    checked={includePendingSync}
+                                    onChange={setIncludePendingSync}
+                                    checkedChildren="含待同步"
+                                    unCheckedChildren="含待同步"
+                                    disabled
+                                />
+                            </Tooltip>
+                        )}
+                        <Input.Search
                         allowClear
                         placeholder="搜索标题或 UP 主"
                         style={{ width: 240 }}
@@ -482,7 +558,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                             setKeyword(value.trim())
                             setPage(1)
                         }}
-                    />
+                        />
+                    </Space>
                 }
             >
                 {error ? (
