@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 import { fetchAllFolderItems, fetchCreatedFolders } from '../adapters/bili/folders.js'
+import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { isThrottledBiliError } from '../adapters/bili/request-pacing.js'
 import { fetchWatchLaterList, mapToviewEntryToMedia } from '../adapters/bili/watch-later.js'
 import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
@@ -146,7 +147,7 @@ export async function getLatestImportRun(mid) {
  * 限流仍整轮 failed；单夹 / toview 普通失败不软失效对应来源。
  */
 async function executeImportRun({ runId, mid, scope }) {
-    const throttle = { aborted: false, message: null }
+    const throttle = { aborted: false, authAborted: false, message: null }
     const includeFolders = scope === IMPORT_SCOPE.folders || scope === IMPORT_SCOPE.all
     const includeWatchLater = scope === IMPORT_SCOPE.watchLater || scope === IMPORT_SCOPE.all
 
@@ -164,6 +165,7 @@ async function executeImportRun({ runId, mid, scope }) {
             const folderResults = await mapWithConcurrencyLimit(folders, {
                 concurrency: IMPORT_FOLDER_CONCURRENCY,
                 worker: async (folder, folderIndex) => {
+                    // 412/429 限流时设置 throttle.aborted 为 true，并设置提示信息。
                     if (throttle.aborted) {
                         return { folderId: createFolderId(folder.id), importedRelationCount: 0, warning: null }
                     }
@@ -173,7 +175,7 @@ async function executeImportRun({ runId, mid, scope }) {
             })
 
             if (throttle.aborted) {
-                finalizeFailedRun({ runId, error: new Error(`上游限流，已中止本轮导入：${throttle.message}`) })
+                finalizeAbortedImportRun({ runId, throttle })
                 return
             }
 
@@ -188,7 +190,7 @@ async function executeImportRun({ runId, mid, scope }) {
             const watchLaterResult = await importWatchLaterSnapshot({ runId, throttle })
 
             if (throttle.aborted) {
-                finalizeFailedRun({ runId, error: new Error(`上游限流，已中止本轮导入：${throttle.message}`) })
+                finalizeAbortedImportRun({ runId, throttle })
                 return
             }
 
@@ -213,8 +215,24 @@ async function executeImportRun({ runId, mid, scope }) {
             softInactivateWatchLater
         })
     } catch (error) {
+        if (isBiliAuthRequiredError(error)) {
+            finalizeAbortedImportRun({ runId, throttle: { authAborted: true, message: error.message } })
+            return
+        }
+
         finalizeFailedRun({ runId, error })
     }
+}
+
+function finalizeAbortedImportRun({ runId, throttle }) {
+    const prefix = throttle.authAborted
+        ? 'B站登录失效，已中止本轮导入'
+        : '上游限流，已中止本轮导入'
+
+    finalizeFailedRun({
+        runId,
+        error: new Error(`${prefix}：${throttle.message || '未知原因'}`)
+    })
 }
 
 /**
@@ -245,6 +263,18 @@ async function importFolderSnapshot({ runId, mid, folder, sortOrder, throttle })
             warning: null
         }
     } catch (error) {
+        if (isBiliAuthRequiredError(error)) {
+            throttle.aborted = true
+            throttle.authAborted = true
+            throttle.message = error.message
+
+            return {
+                folderId,
+                importedRelationCount: 0,
+                warning: null
+            }
+        }
+
         if (isThrottledBiliError(error)) {
             throttle.aborted = true
             throttle.message = `${folder.title || folder.id}（${error.message}）`
@@ -286,6 +316,13 @@ async function importWatchLaterSnapshot({ runId, throttle }) {
 
         return { ok: true, importedCount: medias.length, warning: null }
     } catch (error) {
+        if (isBiliAuthRequiredError(error)) {
+            throttle.aborted = true
+            throttle.authAborted = true
+            throttle.message = error.message
+            return { ok: false, importedCount: 0, warning: null }
+        }
+
         if (isThrottledBiliError(error)) {
             throttle.aborted = true
             throttle.message = `稍后再看（${error.message}）`
