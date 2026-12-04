@@ -18,10 +18,17 @@ const MID = '39640918'
 const NOW = '2026-12-04T02:00:00.000Z'
 const SOURCE_FOLDER_ID = '888'
 const FOLDER_ID = `folder_${SOURCE_FOLDER_ID}`
+const ORIGINAL_TITLE = '测试夹'
 const ITEM_ID_OLD = 'item_old'
 const ITEM_ID_NEW = 'item_12345'
 
 let fetchFolderMedias = async () => []
+let fetchFolderInfo = async () => remoteInfo(ORIGINAL_TITLE)
+
+/** 远端元数据桩：默认与本地标题一致。 */
+function remoteInfo(title) {
+    return { id: Number(SOURCE_FOLDER_ID), title, intro: '', attr: 0, media_count: 0 }
+}
 
 before(() => {
     migrateDatabase()
@@ -35,6 +42,7 @@ beforeEach(() => {
     database.prepare(`DELETE FROM ${TABLES.sourceFolders}`).run()
     database.prepare(`DELETE FROM ${TABLES.sourceItems}`).run()
     fetchFolderMedias = async () => []
+    fetchFolderInfo = async () => remoteInfo(ORIGINAL_TITLE)
 })
 
 after(() => {
@@ -52,7 +60,8 @@ describe('refreshSingleFolder', () => {
         const result = await refreshSingleFolder({
             mid: MID,
             folderId: FOLDER_ID,
-            fetchFolderMedias: async () => []
+            fetchFolderMedias: async () => [],
+            fetchFolderInfo
         })
 
         assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.okEmpty)
@@ -77,7 +86,8 @@ describe('refreshSingleFolder', () => {
         const result = await refreshSingleFolder({
             mid: MID,
             folderId: FOLDER_ID,
-            fetchFolderMedias
+            fetchFolderMedias,
+            fetchFolderInfo
         })
 
         assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.ok)
@@ -95,7 +105,43 @@ describe('refreshSingleFolder', () => {
         assert.equal(activeRows.find((row) => row.is_active === 1)?.item_id, ITEM_ID_NEW)
     })
 
-    test('拉取失败不软失效', async () => {
+    test('远端改名后刷新会把新标题写入本地（不能复用旧快照）', async () => {
+        insertFolder()
+        fetchFolderInfo = async () => remoteInfo('外部改名')
+
+        const result = await refreshSingleFolder({
+            mid: MID,
+            folderId: FOLDER_ID,
+            fetchFolderMedias: async () => [],
+            fetchFolderInfo
+        })
+
+        assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.okEmpty)
+        assert.equal(readFolderTitle(), '外部改名')
+    })
+
+    test('拉取元数据失败时判 failed，且不做软失效', async () => {
+        insertFolder()
+        insertStaleMembership()
+        fetchFolderInfo = async () => {
+            throw new Error('network down')
+        }
+
+        const result = await refreshSingleFolder({
+            mid: MID,
+            folderId: FOLDER_ID,
+            fetchFolderMedias: async () => {
+                throw new Error('should not be called')
+            },
+            fetchFolderInfo
+        })
+
+        assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.failed)
+        assert.equal(countActiveMemberships(), 1)
+        assert.equal(readFolderTitle(), ORIGINAL_TITLE)
+    })
+
+    test('拉取收藏项失败不软失效', async () => {
         insertFolder()
         insertStaleMembership()
 
@@ -104,7 +150,8 @@ describe('refreshSingleFolder', () => {
             folderId: FOLDER_ID,
             fetchFolderMedias: async () => {
                 throw new Error('network down')
-            }
+            },
+            fetchFolderInfo
         })
 
         assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.failed)
@@ -116,8 +163,8 @@ function insertFolder() {
     getDatabase().prepare(`
         INSERT INTO ${TABLES.sourceFolders} (
             id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, '测试夹', 0, 0, ?, ?)
-    `).run(FOLDER_ID, MID, SOURCE_FOLDER_ID, NOW, NOW)
+        ) VALUES (?, ?, ?, ?, 0, 0, ?, ?)
+    `).run(FOLDER_ID, MID, SOURCE_FOLDER_ID, ORIGINAL_TITLE, NOW, NOW)
 }
 
 function insertStaleMembership() {
@@ -145,4 +192,8 @@ function countActiveMemberships() {
         FROM ${TABLES.sourceFolderItems}
         WHERE folder_id = ? AND is_active = 1
     `).get(FOLDER_ID).total
+}
+
+function readFolderTitle() {
+    return getDatabase().prepare(`SELECT title FROM ${TABLES.sourceFolders} WHERE id = ?`).get(FOLDER_ID).title
 }

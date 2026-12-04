@@ -1,4 +1,4 @@
-import { fetchBiliJson, buildBiliHeaders } from './client.js'
+import { buildBiliHeaders } from './client.js'
 import { getActiveCookieHeader } from './credentials.js'
 import {
     BiliAuthRequiredError,
@@ -8,7 +8,6 @@ import {
 } from './auth-lock.js'
 import { waitForGlobalRequestSlot } from './request-pacing.js'
 
-const FOLDER_INFO_URL = 'https://api.bilibili.com/x/v3/fav/folder/info'
 const FOLDER_EDIT_URL = 'https://api.bilibili.com/x/v3/fav/folder/edit'
 
 /**
@@ -21,12 +20,6 @@ export class BiliWriteError extends Error {
         this.name = 'BiliWriteError'
         this.code = code
     }
-}
-
-/** 读取收藏夹当前元数据，用于执行前的基线比对与补全不可省略的字段。 */
-export async function fetchFolderInfo(mediaId) {
-    const body = await fetchBiliJson(`${FOLDER_INFO_URL}?media_id=${encodeURIComponent(mediaId)}`)
-    return body.data
 }
 
 /**

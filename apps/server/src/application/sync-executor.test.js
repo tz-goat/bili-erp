@@ -151,6 +151,12 @@ describe('runPendingSyncIntents', () => {
         assert.equal(writeCount, 0)
         assert.equal(readIntent().status, 'conflict')
         assert.equal(readFolderTitle(), ORIGINAL_TITLE, '冲突时本地不回写')
+
+        const attempt = getDatabase().prepare(`
+            SELECT error_code, error_message FROM ${TABLES.syncAttempts} LIMIT 1
+        `).get()
+        assert.equal(attempt.error_code, 'baseline_mismatch')
+        assert.match(attempt.error_message, /别人改过的名字/, '冲突原因需可读，供 UI 展示')
     })
 
     test('命中 412 限流：置 failed，不重试，并中止本轮', async () => {

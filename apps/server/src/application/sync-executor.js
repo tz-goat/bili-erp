@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
-import * as defaultWriter from '../adapters/bili/fav-write.js'
+import * as favWrite from '../adapters/bili/fav-write.js'
+import { fetchFolderInfo } from '../adapters/bili/folders.js'
 import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { getRetryDelayMs, isRetryableBiliError, isThrottledBiliError, sleep } from '../adapters/bili/request-pacing.js'
 import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
@@ -20,6 +21,12 @@ import {
 
 /** 网络抖动类错误的最大尝试次数；改名是 set 语义，重试安全。 */
 const MAX_NETWORK_ATTEMPTS = 3
+
+/** 读走只读适配器，写走写适配器；执行器只看这个接口。 */
+const defaultWriter = {
+    fetchFolderInfo,
+    editFolder: favWrite.editFolder
+}
 
 /** 全局单串行：同一进程内同一时刻只允许一轮写回。 */
 let activeRun = null
@@ -163,7 +170,11 @@ async function executeIntent({ intent, writer, sleepFn }) {
             const outcome = await performRenameFolder({ payload, baseline, writer })
 
             if (outcome.conflict) {
-                finishAttempt(attemptId, { status: 'conflict', errorCode: SYNC_ERROR_CODE.baselineMismatch })
+                finishAttempt(attemptId, {
+                    status: 'conflict',
+                    errorCode: SYNC_ERROR_CODE.baselineMismatch,
+                    errorMessage: `远端标题「${outcome.remoteTitle}」与基线「${baseline.title}」不一致，已停手`
+                })
                 finishIntent(intent.id, {
                     status: SYNC_INTENT_STATUS.conflict,
                     resolution: null
@@ -208,7 +219,7 @@ async function performRenameFolder({ payload, baseline, writer }) {
     }
 
     if (info.title !== baseline.title) {
-        return { conflict: true }
+        return { conflict: true, remoteTitle: info.title }
     }
 
     await writer.editFolder({

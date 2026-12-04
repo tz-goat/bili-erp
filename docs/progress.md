@@ -148,4 +148,6 @@
 - **初始化表单边界**：表单提交时仍走现有 `PUT /api/folder-profiles/:folderId`，结构化字段统一传空值，避免此刻推翻接口结构
 - **写回与同步口径**：B 站为主权来源；一切写回先落成 `sync_intents`，人工触发、单串行、保守冲突；`pending` 意图只做只读叠加，不写进 `source_*`；`item_sync_status` 废弃，同步状态由意图派生（见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)）
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
+- **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。
+- **冲突恢复口径（保守策略）**：远端标题 ≠ 基线时 intent 置 `conflict` 并停手，不自动覆盖。恢复流程为：刷新单夹拉到远端标题 → 取消冲突 intent → 以新基线重建改名 intent → 执行。真机已在测试收藏夹上走通一遍。
 - **B 站登录态口径**：扫码整段 Cookie 写入 `data/bili-credentials.json` 后优先于 `.env`；`-101`/`-111` 置进程内锁定并返回 `bili_auth_required`；扫码成功不解锁前不自动续跑导入；操作历史日志由 6.6 `sync_attempts` 承载，不单开 ERP 日志页

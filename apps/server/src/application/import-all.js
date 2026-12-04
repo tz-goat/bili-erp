@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 
-import { fetchAllFolderItems, fetchCreatedFolders } from '../adapters/bili/folders.js'
+import { fetchAllFolderItems, fetchCreatedFolders, fetchFolderInfo } from '../adapters/bili/folders.js'
 import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { isThrottledBiliError } from '../adapters/bili/request-pacing.js'
 import { fetchWatchLaterList, mapToviewEntryToMedia } from '../adapters/bili/watch-later.js'
@@ -120,7 +120,12 @@ export async function getImportRun(runId) {
 /**
  * 单收藏夹刷新：同步执行，只软失效该夹；失败夹保留旧快照。
  */
-export async function refreshSingleFolder({ mid, folderId, fetchFolderMedias } = {}) {
+export async function refreshSingleFolder({
+    mid,
+    folderId,
+    fetchFolderMedias,
+    fetchFolderInfo: fetchFolderInfoFn = fetchFolderInfo
+} = {}) {
     migrateDatabase()
 
     const runningRun = findRunningImportByMid(mid)
@@ -136,12 +141,7 @@ export async function refreshSingleFolder({ mid, folderId, fetchFolderMedias } =
         SELECT
             id,
             source_folder_id,
-            source_fid,
-            title,
-            media_count,
-            attr,
-            sort_order,
-            raw_json
+            sort_order
         FROM ${TABLES.sourceFolders}
         WHERE id = $folderId AND source_mid = $sourceMid
     `).get({ folderId, sourceMid: mid })
@@ -175,8 +175,28 @@ export async function refreshSingleFolder({ mid, folderId, fetchFolderMedias } =
         targetFolderId: folderId
     })
 
+    // 必须先拉取最新元数据：标题、简介等字段只能来自远端，不能复用本地旧快照。
+    let folder
+    try {
+        folder = await fetchFolderInfoFn(folderRow.source_folder_id)
+    } catch (error) {
+        const errorMessage = describeRefreshFailure(error)
+        const failedAt = nowIsoString()
+
+        finalizeFailedRun({ runId, error: new Error(errorMessage) })
+
+        return createFolderRefreshResult({
+            runId,
+            folderId,
+            outcome: FOLDER_REFRESH_OUTCOME.failed,
+            itemCount: 0,
+            startedAt,
+            finishedAt: failedAt,
+            errorMessage
+        })
+    }
+
     const throttle = { aborted: false, authAborted: false, message: null }
-    const folder = buildFolderPayloadFromRow(folderRow)
     const folderResult = await importFolderSnapshot({
         runId,
         mid,
@@ -624,25 +644,16 @@ function serializeSingleFolderRefreshWarning(warning) {
     })
 }
 
-function buildFolderPayloadFromRow(folderRow) {
-    if (folderRow.raw_json) {
-        try {
-            const parsed = JSON.parse(folderRow.raw_json)
-            if (parsed && typeof parsed === 'object' && parsed.id != null) {
-                return parsed
-            }
-        } catch {
-            // fall through to minimal payload
-        }
+function describeRefreshFailure(error) {
+    if (isBiliAuthRequiredError(error)) {
+        return `B站登录失效，已中止刷新：${error.message}`
     }
 
-    return {
-        id: folderRow.source_folder_id,
-        fid: folderRow.source_fid,
-        title: folderRow.title,
-        media_count: folderRow.media_count,
-        attr: folderRow.attr
+    if (isThrottledBiliError(error)) {
+        return `上游限流，已中止刷新：${error.message}`
     }
+
+    return `刷新失败：${error.message}`
 }
 
 function finalizeFailedRun({ runId, error }) {
