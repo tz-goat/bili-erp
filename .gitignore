@@ -19,6 +19,9 @@ tmp/
 pnpm-debug.log*
 npm-debug.log*
 
+# B 站扫码登录态，禁止提交
+data/bili-credentials.json
+
 # 本地数据库：属于运行时数据，不进版本库
 *.sqlite
 *.sqlite3

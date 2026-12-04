@@ -1,38 +1,18 @@
 import { IMPORT_RETRY_MAX_ATTEMPTS } from '../../config/env.js'
+import {
+    BiliAuthRequiredError,
+    isAuthLocked,
+    isBiliAuthApiCode,
+    isBiliAuthRequiredError,
+    lockBiliAuth
+} from './auth-lock.js'
+import { getActiveCookieHeader } from './credentials.js'
 import { getRetryDelayMs, isRetryableBiliError, sleep, waitForGlobalRequestSlot } from './request-pacing.js'
-
-/**
- * B 站请求头统一在这里组装，避免每个 adapter 各自拼一份浏览器伪装逻辑。
- */
-function buildCookieHeader() {
-    const rawCookie = process.env.BILI_COOKIE?.trim()
-
-    if (rawCookie) {
-        return rawCookie
-    }
-
-    const cookieEntries = [
-        ['SESSDATA', process.env.BILI_SESSDATA],
-        ['DedeUserID', process.env.BILI_DEDE_USER_ID],
-        ['bili_jct', process.env.BILI_BILI_JCT],
-        ['sid', process.env.BILI_SID],
-        ['buvid3', process.env.BILI_BUVID3],
-        ['buvid4', process.env.BILI_BUVID4],
-        ['b_nut', process.env.BILI_B_NUT],
-        ['_uuid', process.env.BILI_UUID],
-        ['b_lsid', process.env.BILI_B_LSID]
-    ]
-
-    return cookieEntries
-        .filter(([, value]) => value && value.trim())
-        .map(([name, value]) => `${name}=${value.trim()}`)
-        .join('; ')
-}
 
 /**
  * 私密收藏夹能否访问主要取决于 Cookie，这里尽量贴近浏览器真实请求头。
  */
-function buildHeaders() {
+export function buildBiliHeaders(cookieHeader = getActiveCookieHeader()) {
     const headers = {
         Accept: process.env.BILI_ACCEPT?.trim() || '*/*',
         'Accept-Encoding': process.env.BILI_ACCEPT_ENCODING?.trim() || 'gzip, deflate, br',
@@ -46,7 +26,6 @@ function buildHeaders() {
         headers['Accept-Language'] = acceptLanguage
     }
 
-    const cookieHeader = buildCookieHeader()
     if (cookieHeader) {
         headers.Cookie = cookieHeader
     }
@@ -60,12 +39,20 @@ function buildHeaders() {
  * 重试耗尽后仍抛出原错误，失败语义与改造前保持一致。
  */
 export async function fetchBiliJson(url) {
+    if (isAuthLocked()) {
+        throw new BiliAuthRequiredError()
+    }
+
     for (let attempt = 0; ; attempt += 1) {
         await waitForGlobalRequestSlot()
 
         try {
             return await requestBiliJson(url)
         } catch (error) {
+            if (isBiliAuthRequiredError(error)) {
+                throw error
+            }
+
             // 已用满重试次数或错误不可重试时，直接把原错误交给上层判定
             if (attempt >= IMPORT_RETRY_MAX_ATTEMPTS || !isRetryableBiliError(error)) {
                 throw error
@@ -77,7 +64,7 @@ export async function fetchBiliJson(url) {
 }
 
 async function requestBiliJson(url) {
-    const response = await fetch(url, { headers: buildHeaders() })
+    const response = await fetch(url, { headers: buildBiliHeaders() })
 
     if (!response.ok) {
         throw new Error(`upstream http ${response.status}`)
@@ -86,6 +73,11 @@ async function requestBiliJson(url) {
     const body = await response.json()
 
     if (body.code !== 0) {
+        if (isBiliAuthApiCode(body.code)) {
+            lockBiliAuth()
+            throw new BiliAuthRequiredError(body.message || 'B站登录已失效，请扫码更新')
+        }
+
         throw new Error(`upstream code=${body.code} message=${body.message}`)
     }
 
