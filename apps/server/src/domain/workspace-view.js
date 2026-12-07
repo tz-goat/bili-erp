@@ -55,7 +55,8 @@ export function createEmptySyncState() {
     return {
         status: 'not_synced',
         targetFolderId: null,
-        lastAttemptedAt: null
+        lastAttemptedAt: null,
+        overlayMarks: []
     }
 }
 
