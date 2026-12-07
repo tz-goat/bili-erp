@@ -31,11 +31,9 @@ export function AppLayout() {
                     视频收藏后台
                 </Typography.Title>
                 <Space size={8}>
-                    {import.meta.env.DEV && (
-                        <Link to="/prototype/sync-center?variant=A">
-                            <Button size="small">同步中心(原型)</Button>
-                        </Link>
-                    )}
+                    <Link to="/sync">
+                        <Button size="small">同步中心</Button>
+                    </Link>
                     <Button size="small" onClick={() => void auth.openLoginModal()}>
                         更新登录
                     </Button>

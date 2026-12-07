@@ -3,11 +3,11 @@ import zhCN from 'antd/locale/zh_CN'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { AppLayout } from './app/AppLayout'
-import { PrototypeSyncCenterPage } from './features/sync-center/prototype/PrototypeSyncCenterPage'
+import { SyncCenterPage } from './features/sync-center/SyncCenterPage'
 
 /**
- * 应用根：注入 antd 中文 + 路由。
- * `/prototype/sync-center` 是抛弃式 UI 原型，正式同步中心定稿后再换真页面。
+ * 应用根：antd 中文 + React Router。
+ * `/` 工作区；`/sync` 同步中心（Dense table）。
  */
 export default function App() {
     return (
@@ -15,7 +15,7 @@ export default function App() {
             <BrowserRouter>
                 <Routes>
                     <Route path="/" element={<AppLayout />} />
-                    <Route path="/prototype/sync-center" element={<PrototypeSyncCenterPage />} />
+                    <Route path="/sync" element={<SyncCenterPage />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
             </BrowserRouter>
