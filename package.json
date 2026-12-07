@@ -8,6 +8,7 @@
     "dev": "concurrently -n api,web -c blue,green \"pnpm --filter @pl-dashboard/server dev\" \"pnpm web\"",
     "server": "pnpm --filter @pl-dashboard/server start",
     "web": "pnpm --filter @pl-dashboard/web dev",
+    "prototype:sync-center": "pnpm --filter @pl-dashboard/web exec vite --open /prototype/sync-center?variant=A",
     "ports": "lsof -nP -iTCP:3001 -iTCP:5173 -iTCP:5174 -sTCP:LISTEN || echo 'no listeners on 3001/5173/5174'",
     "ports:kill": "lsof -ti:3001,5173,5174 | xargs -r kill",
     "db:reset-keys": "node scripts/reset-local-db.mjs key-folders",
