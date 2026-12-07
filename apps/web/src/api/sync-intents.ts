@@ -46,6 +46,18 @@ export function createRenameFolderIntent(body: { folderId: string; title: string
     })
 }
 
+export function createMoveIntent(body: {
+    opType: 'move'
+    folderId: string
+    targetFolderId: string
+    itemId: string
+}) {
+    return request<{ created: boolean; intentId: string }>('/api/sync-intents', {
+        method: 'POST',
+        body: JSON.stringify(body)
+    })
+}
+
 export function runPendingSyncIntents() {
     return request<{
         succeeded: number
