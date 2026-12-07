@@ -1,0 +1,64 @@
+# 每次 PR 打开 / push 后，用百灵生成 conventional title + 短 body（只改触发的那一个 PR）。
+name: Auto PR Overview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-overview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  overview:
+    if: >
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate title and body
+        env:
+          ANT_LING_API_KEY: ${{ secrets.ANT_LING_API_KEY }}
+          ANT_LING_MODEL: ${{ vars.ANT_LING_MODEL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANT_LING_API_KEY:-}" ]; then
+            echo "ANT_LING_API_KEY secret missing" >&2
+            exit 1
+          fi
+          node scripts/generate-pr-overview.mjs \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}" \
+            title.txt overview.md
+
+      - name: Update PR title and body
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          TITLE=$(tr -d '\r' < title.txt | head -n 1)
+          gh pr view "$PR" --json body -q '.body // ""' > body.md
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          S, E = "<!-- AUTO-SUMMARY-START -->", "<!-- AUTO-SUMMARY-END -->"
+          overview = Path("overview.md").read_text().strip()
+          block = f"{S}\n{overview}\n{E}"
+          body = Path("body.md").read_text()
+          if S in body and E in body:
+              body = re.sub(re.escape(S) + r".*?" + re.escape(E), lambda _: block, body, count=1, flags=re.S)
+          else:
+              body = f"{block}\n\n{body}".rstrip() + "\n"
+          Path("body.md").write_text(body)
+          PY
+          gh pr edit "$PR" --title "$TITLE" --body-file body.md
