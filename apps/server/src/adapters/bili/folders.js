@@ -89,6 +89,30 @@ export async function fetchFolderInfo(mediaId) {
     return body.data
 }
 
+/** 翻页直到命中 avid 或确认不在该夹；用于 move 冲突归类，不刷新整夹入库。 */
+export async function folderContainsAvid(mediaId, avid) {
+    const target = String(avid)
+
+    for (let page = 1; page <= IMPORT_MAX_PAGES_PER_FOLDER; page += 1) {
+        if (page > 1) {
+            await waitBeforeNextPage()
+        }
+
+        const result = await fetchFolderItemsPage(mediaId, page)
+        for (const media of result.medias) {
+            if (String(media.id) === target) {
+                return true
+            }
+        }
+
+        if (!result.hasMore) {
+            return false
+        }
+    }
+
+    throw new Error(`exceeded max pages while probing folder: mediaId=${mediaId}`)
+}
+
 function isValidHasMoreValue(value) {
     return value === 0 || value === 1 || typeof value === 'boolean'
 }

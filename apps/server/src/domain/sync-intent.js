@@ -48,6 +48,7 @@ export const SYNC_ERROR_CODE = {
     throttled: 'upstream_throttled',
     network: 'network_error',
     baselineMismatch: 'baseline_mismatch',
+    movePrecondition: 'move_precondition_failed',
     business: 'upstream_business_error'
 }
 
@@ -58,6 +59,10 @@ export const SYNC_INTENT_NOT_ACTIONABLE = 'sync_intent_not_actionable'
 export const SYNC_FOLDER_NOT_FOUND = 'folder_not_found'
 export const SYNC_NOTHING_TO_CHANGE = 'nothing_to_change'
 export const SYNC_REBASE_REFRESH_FAILED = 'rebase_refresh_failed'
+export const SYNC_TARGET_FOLDER_REQUIRED = 'target_folder_required'
+export const SYNC_ITEM_REQUIRED = 'item_required'
+export const SYNC_SAME_FOLDER = 'same_folder'
+export const SYNC_ITEM_NOT_IN_SOURCE = 'item_not_in_source'
 
 /** 列表 status 查询别名 → 实际 status 集合。 */
 export function resolveSyncIntentStatusFilter(status) {
@@ -101,4 +106,29 @@ export function parseRenameFolderInput(input = {}) {
     }
 
     return { value: payload }
+}
+
+/** move 入队：源夹 folderId、目标夹 targetFolderId、收藏项 itemId。 */
+export function parseMoveInput(input = {}) {
+    const folderId = typeof input.folderId === 'string' ? input.folderId.trim() : ''
+    const targetFolderId = typeof input.targetFolderId === 'string' ? input.targetFolderId.trim() : ''
+    const itemId = typeof input.itemId === 'string' ? input.itemId.trim() : ''
+
+    if (!folderId || !targetFolderId || !itemId) {
+        if (!targetFolderId) {
+            return { error: SYNC_TARGET_FOLDER_REQUIRED }
+        }
+
+        if (!itemId) {
+            return { error: SYNC_ITEM_REQUIRED }
+        }
+
+        return { error: SYNC_FOLDER_NOT_FOUND }
+    }
+
+    if (folderId === targetFolderId) {
+        return { error: SYNC_SAME_FOLDER }
+    }
+
+    return { value: { folderId, targetFolderId, itemId } }
 }

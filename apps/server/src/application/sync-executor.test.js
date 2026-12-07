@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 
 import { BiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
+import { BiliWriteError } from '../adapters/bili/fav-write.js'
+import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
-
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-sync-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
-const {
+import { getDatabase } from '../adapters/db/sqlite.js'
+import {
     cancelSyncIntent,
+    createMoveIntent,
     createRenameFolderIntent,
     listSyncIntents,
     rebaseConflictRenameIntent,
     retrySyncIntent,
     runPendingSyncIntents
-} = await import('./sync-executor.js')
+} from './sync-executor.js'
 
 const MID = '39640918'
 const NOW = '2026-12-04T02:00:00.000Z'
@@ -27,6 +22,11 @@ const FOLDER_ID = 'folder_888'
 const SOURCE_FOLDER_ID = '888'
 const ORIGINAL_TITLE = '旧标题'
 const NEW_TITLE = '新标题'
+const TARGET_FOLDER_ID = 'folder_777'
+const TARGET_SOURCE_FOLDER_ID = '777'
+const TARGET_TITLE = '目标夹'
+const ITEM_ID = 'item_12345'
+const AVID = '12345'
 
 /** 不真实等待退避，同时记录被调用的次数。 */
 const noSleep = () => {
@@ -36,28 +36,50 @@ const noSleep = () => {
 noSleep.calls = 0
 
 /** 最小写入桩：info 决定读到的远端状态，editFolder 决定写入结果。 */
-function makeWriter({ info, editFolder }) {
+function makeWriter({ info, editFolder, moveResource, folderContainsAvid }) {
     return {
         fetchFolderInfo: async () => (typeof info === 'function' ? info() : info),
-        editFolder: editFolder ?? (async () => ({}))
+        editFolder: editFolder ?? (async () => ({})),
+        moveResource: moveResource ?? (async () => ({})),
+        folderContainsAvid: folderContainsAvid ?? (async () => false)
     }
 }
 
-before(() => {
-    migrateDatabase()
-})
-
-beforeEach(() => {
+function seedMoveFixture() {
     const database = getDatabase()
-    database.prepare(`DELETE FROM ${TABLES.syncAttempts}`).run()
-    database.prepare(`DELETE FROM ${TABLES.syncIntents}`).run()
-    database.prepare(`DELETE FROM ${TABLES.sourceFolderItems}`).run()
-    database.prepare(`UPDATE ${TABLES.sourceFolders} SET latest_import_run_id = NULL`).run()
-    database.prepare(`DELETE FROM ${TABLES.importRuns}`).run()
-    database.prepare(`DELETE FROM ${TABLES.sourceFolders}`).run()
-    database.prepare(`DELETE FROM ${TABLES.sourceItems}`).run()
+    database.prepare(`
+        INSERT INTO ${TABLES.sourceFolders} (
+            id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
+        ) VALUES ($id, $mid, $sourceFolderId, $title, 0, 1, $now, $now)
+    `).run({
+        id: TARGET_FOLDER_ID,
+        mid: MID,
+        sourceFolderId: TARGET_SOURCE_FOLDER_ID,
+        title: TARGET_TITLE,
+        now: NOW
+    })
 
     database.prepare(`
+        INSERT INTO ${TABLES.sourceItems} (
+            id, source_video_id, source_bvid, title, duration_seconds, created_at, updated_at
+        ) VALUES ($id, $avid, 'BVTEST', '测试视频', 60, $now, $now)
+    `).run({ id: ITEM_ID, avid: AVID, now: NOW })
+
+    database.prepare(`
+        INSERT INTO ${TABLES.sourceFolderItems} (
+            id, folder_id, item_id, is_active, created_at, updated_at
+        ) VALUES ($relationId, $folderId, $itemId, 1, $now, $now)
+    `).run({
+        relationId: `folder_item_${FOLDER_ID}_${ITEM_ID}`,
+        folderId: FOLDER_ID,
+        itemId: ITEM_ID,
+        now: NOW
+    })
+}
+
+beforeEach(() => {
+    bootstrapMemoryDatabase()
+    getDatabase().prepare(`
         INSERT INTO ${TABLES.sourceFolders} (
             id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
         ) VALUES ($id, $mid, $sourceFolderId, $title, 0, 0, $now, $now)
@@ -67,10 +89,7 @@ beforeEach(() => {
 })
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 
 describe('createRenameFolderIntent', () => {
@@ -359,6 +378,129 @@ describe('listSyncIntents / rebaseConflictRenameIntent', () => {
     })
 })
 
+describe('createMoveIntent / runPendingSyncIntents move', () => {
+    test('入队成功且幂等键去重', () => {
+        seedMoveFixture()
+        const first = createMoveIntent({
+            folderId: FOLDER_ID,
+            targetFolderId: TARGET_FOLDER_ID,
+            itemId: ITEM_ID
+        })
+        const second = createMoveIntent({
+            folderId: FOLDER_ID,
+            targetFolderId: TARGET_FOLDER_ID,
+            itemId: ITEM_ID
+        })
+
+        assert.equal(first.created, true)
+        assert.equal(second.created, false)
+        assert.equal(second.intentId, first.intentId)
+    })
+
+    test('move 成功：写 B 站并更新本地归属', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
+        let probeCalls = 0
+        const writer = makeWriter({
+            moveResource: async () => {
+                moveCalls += 1
+            },
+            folderContainsAvid: async () => {
+                probeCalls += 1
+                return false
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.succeeded, 1)
+        assert.equal(moveCalls, 1)
+        assert.equal(probeCalls, 0, '成功路径不预读归属')
+        assert.equal(readIntent().resolution, 'applied')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
+        assert.equal(isActiveMembership(TARGET_FOLDER_ID, ITEM_ID), 1)
+    })
+
+    test('11010 且已在目标夹：already_at_target，不再 POST', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
+        const writer = makeWriter({
+            moveResource: async () => {
+                moveCalls += 1
+                throw new BiliWriteError('content missing', { code: 11010 })
+            },
+            folderContainsAvid: async (_mediaId, avid) => avid === AVID && _mediaId === TARGET_SOURCE_FOLDER_ID
+        })
+
+        await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(moveCalls, 1)
+        assert.equal(readIntent().status, 'succeeded')
+        assert.equal(readIntent().resolution, 'already_at_target')
+    })
+
+    test('11010 且两边都没有：conflict', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        const writer = makeWriter({
+            moveResource: async () => {
+                throw new BiliWriteError('content missing', { code: 11010 })
+            },
+            folderContainsAvid: async () => false
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.conflict, 1)
+        assert.equal(readIntent().status, 'conflict')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 1, '冲突不改本地')
+    })
+
+    test('网络失败后重试前先查：已在目标夹则不再 POST', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
+        let probeAfterFail = false
+        const writer = makeWriter({
+            moveResource: async () => {
+                moveCalls += 1
+                if (moveCalls === 1) {
+                    throw new Error('fetch failed')
+                }
+            },
+            folderContainsAvid: async (mediaId, avid) => {
+                probeAfterFail = true
+                return avid === AVID && mediaId === TARGET_SOURCE_FOLDER_ID
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.succeeded, 1)
+        assert.equal(moveCalls, 1, '重试前查到已在目标夹，不再第二次 POST')
+        assert.equal(probeAfterFail, true)
+        assert.equal(readIntent().resolution, 'already_at_target')
+    })
+
+    test('move 鉴权失败：failed 不重试', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        const writer = makeWriter({
+            moveResource: async () => {
+                throw new BiliAuthRequiredError()
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.stopReason, 'bili_auth_required')
+        assert.equal(readIntent().status, 'failed')
+        assert.equal(readIntent().attempt_count, 1)
+    })
+})
+
 function readIntent() {
     return getDatabase().prepare(`SELECT * FROM ${TABLES.syncIntents} LIMIT 1`).get()
 }
@@ -373,4 +515,11 @@ function countIntents() {
 
 function countAttempts() {
     return getDatabase().prepare(`SELECT COUNT(*) AS total FROM ${TABLES.syncAttempts}`).get().total
+}
+
+function isActiveMembership(folderId, itemId) {
+    return getDatabase().prepare(`
+        SELECT is_active FROM ${TABLES.sourceFolderItems}
+        WHERE folder_id = ? AND item_id = ?
+    `).get(folderId, itemId).is_active
 }
