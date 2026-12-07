@@ -6,8 +6,10 @@ import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { getRetryDelayMs, isRetryableBiliError, isThrottledBiliError, sleep } from '../adapters/bili/request-pacing.js'
 import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
 import { TABLES } from '../adapters/db/schema.js'
+import { FOLDER_REFRESH_OUTCOME } from '../domain/folder-refresh.js'
 import {
     parseRenameFolderInput,
+    resolveSyncIntentStatusFilter,
     SYNC_ERROR_CODE,
     SYNC_FOLDER_NOT_FOUND,
     SYNC_IMPORT_RUNNING,
@@ -16,8 +18,10 @@ import {
     SYNC_INTENT_OP_TYPE,
     SYNC_INTENT_STATUS,
     SYNC_NOTHING_TO_CHANGE,
+    SYNC_REBASE_REFRESH_FAILED,
     SYNC_RUN_ALREADY_RUNNING
 } from '../domain/sync-intent.js'
+import { refreshSingleFolder } from './import-all.js'
 
 /** 网络抖动类错误的最大尝试次数；改名是 set 语义，重试安全。 */
 const MAX_NETWORK_ATTEMPTS = 3
@@ -270,20 +274,27 @@ export function cancelSyncIntent(intentId) {
     return resolveMutationResult(intentId, result.changes)
 }
 
-export function listSyncIntents({ limit = 100 } = {}) {
+export function listSyncIntents({ status = null, limit = 100 } = {}) {
     migrateDatabase()
 
-    return getDatabase().prepare(`
+    const statuses = resolveSyncIntentStatusFilter(status)
+    const statusClause = statuses
+        ? `WHERE i.status IN (${statuses.map(() => '?').join(', ')})`
+        : ''
+
+    const rows = getDatabase().prepare(`
         SELECT
             i.id,
             i.op_type,
             i.status,
             i.resolution,
             i.payload_json,
+            i.baseline_json,
             i.attempt_count,
             i.created_at,
             i.updated_at,
             i.finished_at,
+            f.title AS folder_title,
             (
                 SELECT a.error_message
                 FROM ${TABLES.syncAttempts} AS a
@@ -292,9 +303,166 @@ export function listSyncIntents({ limit = 100 } = {}) {
                 LIMIT 1
             ) AS last_error_message
         FROM ${TABLES.syncIntents} AS i
+        LEFT JOIN ${TABLES.sourceFolders} AS f
+          ON f.id = json_extract(i.payload_json, '$.folderId')
+        ${statusClause}
         ORDER BY i.created_at DESC, i.id DESC
-        LIMIT $limit
-    `).all({ limit })
+        LIMIT ?
+    `).all(...(statuses ?? []), limit)
+
+    return rows.map(mapIntentDto)
+}
+
+export function listSyncAttempts(intentId) {
+    migrateDatabase()
+
+    const intent = getDatabase().prepare(`
+        SELECT id FROM ${TABLES.syncIntents} WHERE id = $intentId
+    `).get({ intentId })
+
+    if (!intent) {
+        return { error: SYNC_INTENT_NOT_FOUND, intentId }
+    }
+
+    const items = getDatabase().prepare(`
+        SELECT id, attempt_no, status, error_code, error_message, started_at, finished_at
+        FROM ${TABLES.syncAttempts}
+        WHERE intent_id = $intentId
+        ORDER BY attempt_no ASC
+    `).all({ intentId }).map((row) => ({
+        id: row.id,
+        attemptNo: row.attempt_no,
+        status: row.status,
+        errorCode: row.error_code,
+        errorMessage: row.error_message,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at
+    }))
+
+    return { items }
+}
+
+/**
+ * 冲突恢复：取消 → 单夹刷新拉远端标题 → 用原目标 title 重建 pending。不自动执行。
+ */
+export async function rebaseConflictRenameIntent({
+    intentId,
+    refreshFolder = refreshSingleFolder
+} = {}) {
+    migrateDatabase()
+
+    const intent = getDatabase().prepare(`
+        SELECT id, op_type, status, payload_json
+        FROM ${TABLES.syncIntents}
+        WHERE id = $intentId
+    `).get({ intentId })
+
+    if (!intent) {
+        return { error: SYNC_INTENT_NOT_FOUND, intentId }
+    }
+
+    if (intent.status !== SYNC_INTENT_STATUS.conflict || intent.op_type !== SYNC_INTENT_OP_TYPE.renameFolder) {
+        return { error: SYNC_INTENT_NOT_ACTIONABLE, intentId }
+    }
+
+    let payload
+    try {
+        payload = JSON.parse(intent.payload_json)
+    } catch {
+        return { error: SYNC_INTENT_NOT_ACTIONABLE, intentId }
+    }
+
+    const folderId = payload.folderId
+    const targetTitle = payload.title
+    if (!folderId || !targetTitle) {
+        return { error: SYNC_INTENT_NOT_ACTIONABLE, intentId }
+    }
+
+    const folder = getDatabase().prepare(`
+        SELECT id, source_mid FROM ${TABLES.sourceFolders} WHERE id = $folderId
+    `).get({ folderId })
+
+    if (!folder) {
+        return { error: SYNC_FOLDER_NOT_FOUND, intentId }
+    }
+
+    const cancelled = cancelSyncIntent(intentId)
+    if (cancelled.error) {
+        return cancelled
+    }
+
+    const refresh = await refreshFolder({ mid: folder.source_mid, folderId })
+    if (refresh?.error || refresh?.outcome === FOLDER_REFRESH_OUTCOME.failed) {
+        return {
+            error: SYNC_REBASE_REFRESH_FAILED,
+            cancelledIntentId: intentId,
+            refresh
+        }
+    }
+
+    const created = createRenameFolderIntent({
+        folderId,
+        input: {
+            title: targetTitle,
+            ...(payload.intro !== undefined ? { intro: payload.intro } : {}),
+            ...(payload.privacy !== undefined ? { privacy: payload.privacy } : {})
+        }
+    })
+
+    if (created.error) {
+        return {
+            error: created.error,
+            cancelledIntentId: intentId,
+            refresh
+        }
+    }
+
+    const remoteTitle = getDatabase().prepare(`
+        SELECT title FROM ${TABLES.sourceFolders} WHERE id = $folderId
+    `).get({ folderId })?.title ?? null
+
+    return {
+        ok: true,
+        cancelledIntentId: intentId,
+        newIntentId: created.intentId,
+        remoteTitle
+    }
+}
+
+function mapIntentDto(row) {
+    let payload = {}
+    let baseline = {}
+    try {
+        payload = JSON.parse(row.payload_json || '{}')
+    } catch {
+        payload = {}
+    }
+    try {
+        baseline = JSON.parse(row.baseline_json || '{}')
+    } catch {
+        baseline = {}
+    }
+
+    // folderTitle = 意图创建时的基线名（历史不可变）；currentFolderTitle = 当前 source 活数据。
+    // 列表左列必须用基线，否则改名成功后历史行会被活标题污染。
+    const baselineTitle = baseline.title ?? null
+
+    return {
+        id: row.id,
+        opType: row.op_type,
+        status: row.status,
+        resolution: row.resolution,
+        folderId: payload.folderId ?? null,
+        folderTitle: baselineTitle ?? row.folder_title ?? null,
+        currentFolderTitle: row.folder_title ?? null,
+        targetTitle: payload.title ?? null,
+        baselineTitle,
+        attemptCount: row.attempt_count,
+        lastErrorMessage: row.last_error_message,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        finishedAt: row.finished_at
+    }
 }
 
 function resolveMutationResult(intentId, changes) {

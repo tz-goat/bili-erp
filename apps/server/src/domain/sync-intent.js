@@ -57,6 +57,25 @@ export const SYNC_INTENT_NOT_FOUND = 'sync_intent_not_found'
 export const SYNC_INTENT_NOT_ACTIONABLE = 'sync_intent_not_actionable'
 export const SYNC_FOLDER_NOT_FOUND = 'folder_not_found'
 export const SYNC_NOTHING_TO_CHANGE = 'nothing_to_change'
+export const SYNC_REBASE_REFRESH_FAILED = 'rebase_refresh_failed'
+
+/** 列表 status 查询别名 → 实际 status 集合。 */
+export function resolveSyncIntentStatusFilter(status) {
+    if (!status) {
+        return null
+    }
+
+    if (status === 'pending') {
+        return [SYNC_INTENT_STATUS.pending, SYNC_INTENT_STATUS.running]
+    }
+
+    if (status === 'history') {
+        return [SYNC_INTENT_STATUS.succeeded, SYNC_INTENT_STATUS.cancelled]
+    }
+
+    const allowed = new Set(Object.values(SYNC_INTENT_STATUS))
+    return allowed.has(status) ? [status] : null
+}
 
 /**
  * 校验 rename_folder 的入参。intro / privacy 未传表示「不改」，执行时从当前快照补全。
