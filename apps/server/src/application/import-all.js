@@ -8,6 +8,11 @@ import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sq
 import { TABLES } from '../adapters/db/schema.js'
 import { IMPORT_FOLDER_CONCURRENCY } from '../config/env.js'
 import {
+    createFolderRefreshResult,
+    FOLDER_NOT_FOUND,
+    FOLDER_REFRESH_OUTCOME
+} from '../domain/folder-refresh.js'
+import {
     createImportRunDetail,
     createImportRunSummary,
     createImportWarning,
@@ -112,6 +117,142 @@ export async function getImportRun(runId) {
 /**
  * 冷启动判断和导入页轮询都会依赖最近一次导入结果，所以这里单独暴露 latest 查询。
  */
+/**
+ * 单收藏夹刷新：同步执行，只软失效该夹；失败夹保留旧快照。
+ */
+export async function refreshSingleFolder({ mid, folderId, fetchFolderMedias } = {}) {
+    migrateDatabase()
+
+    const runningRun = findRunningImportByMid(mid)
+    if (runningRun) {
+        return {
+            error: IMPORT_ALREADY_RUNNING,
+            runId: runningRun.runId
+        }
+    }
+
+    const database = getDatabase()
+    const folderRow = database.prepare(`
+        SELECT
+            id,
+            source_folder_id,
+            source_fid,
+            title,
+            media_count,
+            attr,
+            sort_order,
+            raw_json
+        FROM ${TABLES.sourceFolders}
+        WHERE id = $folderId AND source_mid = $sourceMid
+    `).get({ folderId, sourceMid: mid })
+
+    if (!folderRow) {
+        return { error: FOLDER_NOT_FOUND }
+    }
+
+    const runId = createRunId()
+    const startedAt = nowIsoString()
+
+    database.prepare(`
+        INSERT INTO ${TABLES.importRuns} (
+            id,
+            source_mid,
+            status,
+            started_at,
+            target_folder_id
+        ) VALUES (
+            $id,
+            $sourceMid,
+            $status,
+            $startedAt,
+            $targetFolderId
+        )
+    `).run({
+        id: runId,
+        sourceMid: mid,
+        status: IMPORT_STATUS.running,
+        startedAt,
+        targetFolderId: folderId
+    })
+
+    const throttle = { aborted: false, authAborted: false, message: null }
+    const folder = buildFolderPayloadFromRow(folderRow)
+    const folderResult = await importFolderSnapshot({
+        runId,
+        mid,
+        folder,
+        sortOrder: folderRow.sort_order ?? 0,
+        throttle,
+        fetchFolderMedias
+    })
+
+    const finishedAt = nowIsoString()
+
+    if (throttle.aborted) {
+        const prefix = throttle.authAborted
+            ? 'B站登录失效，已中止刷新'
+            : '上游限流，已中止刷新'
+
+        finalizeFailedRun({
+            runId,
+            error: new Error(`${prefix}：${throttle.message || '未知原因'}`)
+        })
+
+        return createFolderRefreshResult({
+            runId,
+            folderId,
+            outcome: FOLDER_REFRESH_OUTCOME.failed,
+            itemCount: 0,
+            startedAt,
+            finishedAt,
+            errorMessage: `${prefix}：${throttle.message || '未知原因'}`
+        })
+    }
+
+    if (folderResult.warning) {
+        finalizeSingleFolderRefreshRun({
+            runId,
+            folderId,
+            itemCount: 0,
+            finishedAt,
+            softInactivate: false,
+            errorMessage: serializeSingleFolderRefreshWarning(folderResult.warning)
+        })
+
+        return createFolderRefreshResult({
+            runId,
+            folderId,
+            outcome: FOLDER_REFRESH_OUTCOME.failed,
+            itemCount: 0,
+            startedAt,
+            finishedAt,
+            errorMessage: folderResult.warning.message
+        })
+    }
+
+    const itemCount = folderResult.importedRelationCount
+    const outcome = itemCount === 0 ? FOLDER_REFRESH_OUTCOME.okEmpty : FOLDER_REFRESH_OUTCOME.ok
+
+    finalizeSingleFolderRefreshRun({
+        runId,
+        folderId,
+        itemCount,
+        finishedAt,
+        softInactivate: true,
+        errorMessage: null
+    })
+
+    return createFolderRefreshResult({
+        runId,
+        folderId,
+        outcome,
+        itemCount,
+        startedAt,
+        finishedAt,
+        errorMessage: null
+    })
+}
+
 export async function getLatestImportRun(mid) {
     migrateDatabase()
 
@@ -240,7 +381,7 @@ function finalizeAbortedImportRun({ runId, throttle }) {
  * 这样外层只负责任务调度，单夹失败也能稳定退化成 warning；
  * 命中限流则把 throttle 标记置位，由外层统一决定中止整轮。
  */
-async function importFolderSnapshot({ runId, mid, folder, sortOrder, throttle }) {
+async function importFolderSnapshot({ runId, mid, folder, sortOrder, throttle, fetchFolderMedias = fetchImportableFolderItems }) {
     const folderId = createFolderId(folder.id)
 
     withTransaction((database) => {
@@ -248,7 +389,7 @@ async function importFolderSnapshot({ runId, mid, folder, sortOrder, throttle })
     })
 
     try {
-        const medias = await fetchImportableFolderItems(folder.id)
+        const medias = await fetchFolderMedias(folder.id)
 
         withTransaction((database) => {
             for (const media of medias) {
@@ -437,6 +578,71 @@ function finalizeCompletedRun({
             runId
         })
     })
+}
+
+function finalizeSingleFolderRefreshRun({ runId, folderId, itemCount, finishedAt, softInactivate, errorMessage }) {
+    withTransaction((database) => {
+        if (softInactivate) {
+            database.prepare(`
+                UPDATE ${TABLES.sourceFolderItems}
+                SET
+                    is_active = 0,
+                    updated_at = $updatedAt
+                WHERE folder_id = $folderId
+                  AND COALESCE(last_seen_import_run_id, '') != $runId
+                  AND is_active = 1
+            `).run({
+                updatedAt: finishedAt,
+                folderId,
+                runId
+            })
+        }
+
+        database.prepare(`
+            UPDATE ${TABLES.importRuns}
+            SET
+                status = $status,
+                finished_at = $finishedAt,
+                folder_count = 1,
+                item_count = $itemCount,
+                error_message = $errorMessage
+            WHERE id = $runId
+        `).run({
+            status: IMPORT_STATUS.completed,
+            finishedAt,
+            itemCount,
+            errorMessage,
+            runId
+        })
+    })
+}
+
+function serializeSingleFolderRefreshWarning(warning) {
+    return JSON.stringify({
+        kind: 'folder_refresh_warning',
+        message: `${warning.title}（${warning.message}）`
+    })
+}
+
+function buildFolderPayloadFromRow(folderRow) {
+    if (folderRow.raw_json) {
+        try {
+            const parsed = JSON.parse(folderRow.raw_json)
+            if (parsed && typeof parsed === 'object' && parsed.id != null) {
+                return parsed
+            }
+        } catch {
+            // fall through to minimal payload
+        }
+    }
+
+    return {
+        id: folderRow.source_folder_id,
+        fid: folderRow.source_fid,
+        title: folderRow.title,
+        media_count: folderRow.media_count,
+        attr: folderRow.attr
+    }
 }
 
 function finalizeFailedRun({ runId, error }) {
