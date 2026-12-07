@@ -6,6 +6,7 @@ import {
     Descriptions,
     Empty,
     Input,
+    Modal,
     message,
     Switch,
     Tooltip,
@@ -22,7 +23,10 @@ import type { CSSProperties } from 'react'
 import { refreshFolder } from '../../api/imports'
 import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
+import { createRenameFolderIntent } from '../../api/sync-intents'
 import { transferWatchLaterItem } from '../../api/watch-later'
+import { ApiError } from '../../api/client'
+import { triggerSyncRunWithFeedback } from '../sync-center/triggerSyncRunWithFeedback'
 import type {
     DecisionStatus,
     SidebarItem,
@@ -296,6 +300,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [transferItem, setTransferItem] = useState<WorkspaceViewItem | null>(null)
     const [transferring, setTransferring] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
+    const [renameOpen, setRenameOpen] = useState(false)
+    const [renameTitle, setRenameTitle] = useState('')
+    const [renaming, setRenaming] = useState(false)
     const [includePendingSync, setIncludePendingSync] = useState(false)
 
     const { view, loading, error, reload } = useWorkspaceView(container?.id ?? null, {
@@ -430,6 +437,44 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         }
     }
 
+    const openRenameModal = () => {
+        setRenameTitle(container.title)
+        setRenameOpen(true)
+    }
+
+    const handleRenameFolder = async () => {
+        const title = renameTitle.trim()
+        if (!title) {
+            message.error('请输入新名称')
+            return
+        }
+
+        setRenaming(true)
+        try {
+            await createRenameFolderIntent({ folderId: container.id, title })
+            // 入队成功即关弹窗；run 在弹窗外继续，避免 B 站慢请求卡住模态框
+            setRenameOpen(false)
+            setRenaming(false)
+            await triggerSyncRunWithFeedback({
+                onSucceeded: () => {
+                    onSidebarReload()
+                    reload()
+                }
+            })
+        } catch (err) {
+            if (err instanceof ApiError && err.payload && typeof err.payload === 'object') {
+                const payload = err.payload as { error?: string }
+                if (payload.error === 'nothing_to_change') {
+                    message.info('名称未变化')
+                    return
+                }
+            }
+            message.error(err instanceof Error ? err.message : '入队失败')
+        } finally {
+            setRenaming(false)
+        }
+    }
+
     const handleConfirmCandidate = async (candidate: SuggestionCandidate) => {
         if (!suggestionModal) {
             return
@@ -459,9 +504,14 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 </Typography.Title>
                 <Space size={8}>
                     {container.type === 'folder' && (
-                        <Button size="small" loading={refreshingFolder} onClick={handleRefreshFolder}>
-                            刷新
-                        </Button>
+                        <>
+                            <Button size="small" loading={refreshingFolder} onClick={handleRefreshFolder}>
+                                刷新
+                            </Button>
+                            <Button size="small" onClick={openRenameModal}>
+                                改名
+                            </Button>
+                        </>
                     )}
                     {isKeyFolder ? (
                         <>
@@ -608,6 +658,27 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                     </>
                 )}
             </Card>
+
+            <Modal
+                title="改名收藏夹"
+                open={renameOpen}
+                okText="改名并同步"
+                confirmLoading={renaming}
+                onOk={() => void handleRenameFolder()}
+                onCancel={() => setRenameOpen(false)}
+                destroyOnHidden
+            >
+                <Typography.Paragraph type="secondary">
+                    确认后立刻写回 B 站。失败或冲突可到同步中心重试。
+                </Typography.Paragraph>
+                <Input
+                    value={renameTitle}
+                    onChange={(event) => setRenameTitle(event.target.value)}
+                    onPressEnter={() => void handleRenameFolder()}
+                    maxLength={80}
+                    placeholder="新名称"
+                />
+            </Modal>
 
             <FolderProfileEditModal
                 open={profileOpen}
