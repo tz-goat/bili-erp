@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 
+import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
+import { getDatabase } from '../adapters/db/sqlite.js'
 import { FOLDER_REFRESH_OUTCOME } from '../domain/folder-refresh.js'
-
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-refresh-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
-const { refreshSingleFolder } = await import('./import-all.js')
+import { refreshSingleFolder } from './import-all.js'
 
 const MID = '39640918'
 const NOW = '2026-12-04T02:00:00.000Z'
@@ -30,26 +23,14 @@ function remoteInfo(title) {
     return { id: Number(SOURCE_FOLDER_ID), title, intro: '', attr: 0, media_count: 0 }
 }
 
-before(() => {
-    migrateDatabase()
-})
-
 beforeEach(() => {
-    const database = getDatabase()
-    database.prepare(`DELETE FROM ${TABLES.sourceFolderItems}`).run()
-    database.prepare(`UPDATE ${TABLES.sourceFolders} SET latest_import_run_id = NULL`).run()
-    database.prepare(`DELETE FROM ${TABLES.importRuns}`).run()
-    database.prepare(`DELETE FROM ${TABLES.sourceFolders}`).run()
-    database.prepare(`DELETE FROM ${TABLES.sourceItems}`).run()
+    bootstrapMemoryDatabase()
     fetchFolderMedias = async () => []
     fetchFolderInfo = async () => remoteInfo(ORIGINAL_TITLE)
 })
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 
 describe('refreshSingleFolder', () => {

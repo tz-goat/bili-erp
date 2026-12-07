@@ -1,20 +1,11 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { after, test } from 'node:test'
 
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-migrate-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('./sqlite.js')
+import { closeDatabase, getDatabase, migrateDatabase, resetDatabaseForTest } from './sqlite.js'
+import { teardownMemoryDatabase } from './memory-test-db.js'
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 
 /**
@@ -22,6 +13,7 @@ after(() => {
  * 启动迁移必须补上这一列，且不能因为建索引而崩溃。
  */
 test('旧版 import_runs（无 target_folder_id）升级时补列且不报错', () => {
+    resetDatabaseForTest(':memory:')
     getDatabase().exec(`
         CREATE TABLE import_runs (
             id TEXT PRIMARY KEY,
@@ -42,4 +34,5 @@ test('旧版 import_runs（无 target_folder_id）升级时补列且不报错', 
 
     const columns = getDatabase().prepare('PRAGMA table_info(import_runs)').all().map((column) => column.name)
     assert.ok(columns.includes('target_folder_id'), '升级后应存在 target_folder_id 列')
+    closeDatabase()
 })

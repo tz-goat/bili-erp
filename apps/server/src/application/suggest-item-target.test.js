@@ -1,53 +1,20 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 
+import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
-
-/**
- * 应用层用例直接读写 SQLite，所以每个测试文件用一份独立临时库，
- * 避免测试污染本地开发库（data/pl-dashboard.sqlite）。
- * 关键点：SQLITE_DATABASE_PATH 必须在 env.js 被求值前设好，所以 sqlite / 用例都走动态 import。
- */
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
-const { suggestItemTarget } = await import('./suggest-item-target.js')
+import { getDatabase } from '../adapters/db/sqlite.js'
+import { suggestItemTarget } from './suggest-item-target.js'
 
 const MID = '39640918'
 const NOW = '2026-11-10T02:00:00.000Z'
 
-/** 清库顺序按外键依赖倒排，否则 source_items 会被归属关系挡住。 */
-const CLEAR_ORDER = [
-    TABLES.itemSuggestions,
-    TABLES.itemDecisions,
-    TABLES.folderProfiles,
-    TABLES.keyFolders,
-    TABLES.sourceFolderItems,
-    TABLES.sourceItems,
-    TABLES.sourceFolders
-]
-
-before(() => {
-    migrateDatabase()
-})
-
 beforeEach(() => {
-    const database = getDatabase()
-    for (const table of CLEAR_ORDER) {
-        database.prepare(`DELETE FROM ${table}`).run()
-    }
+    bootstrapMemoryDatabase()
 })
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 // to-do: 视频匹配和收藏夹匹配的数据结构，现在就需要我来决定
 // 1. 首先支持简单的文本匹配，现在是怎么设计的

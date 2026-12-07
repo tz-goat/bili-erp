@@ -19,7 +19,10 @@ export const SERVER_PORT = Number(process.env.SERVER_PORT) || 3001
 export const AUTH_USER = process.env.AUTH_USER?.trim() || 'admin'
 export const AUTH_PASSWORD = process.env.AUTH_PASSWORD?.trim() || ''
 export const DEFAULT_BILI_MID = process.env.BILI_MID?.trim() || '39640918'
-export const SQLITE_DATABASE_PATH = process.env.SQLITE_DATABASE_PATH?.trim() || path.join(DATA_DIRECTORY, 'pl-dashboard.sqlite')
+/** 打开库时再解析路径，避免 ESM 加载顺序把开发库路径冻死在 import 阶段。 */
+export function resolveDatabasePath() {
+    return process.env.SQLITE_DATABASE_PATH?.trim() || path.join(DATA_DIRECTORY, 'pl-dashboard.sqlite')
+}
 export const IMPORT_PAGE_SIZE = parsePositiveInteger(process.env.IMPORT_PAGE_SIZE, 40)
 export const IMPORT_MAX_PAGES_PER_FOLDER = parsePositiveInteger(process.env.IMPORT_MAX_PAGES_PER_FOLDER, 1000)
 export const IMPORT_FOLDER_CONCURRENCY = parsePositiveInteger(process.env.IMPORT_FOLDER_CONCURRENCY, 3)

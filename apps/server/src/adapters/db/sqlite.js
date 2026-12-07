@@ -1,9 +1,52 @@
+import os from 'node:os'
+import path from 'node:path'
+
 import { DatabaseSync } from 'node:sqlite'
 
-import { ensureDataDirectory, SQLITE_DATABASE_PATH } from '../../config/env.js'
+import { ensureDataDirectory, resolveDatabasePath } from '../../config/env.js'
 import { SCHEMA, SQLITE_SCHEMA_STATEMENTS, TABLES } from './schema.js'
 
 let databaseInstance = null
+
+function isTestProcess() {
+    return process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT)
+}
+
+/** 测试进程只允许 :memory: 或系统临时目录下的文件，禁止碰 data/ 开发库。 */
+function assertDatabasePathAllowed(databasePath) {
+    if (!isTestProcess()) {
+        return
+    }
+
+    if (databasePath === ':memory:') {
+        return
+    }
+
+    const resolved = path.resolve(databasePath)
+    const tmpRoot = path.resolve(os.tmpdir())
+    if (resolved === tmpRoot || resolved.startsWith(`${tmpRoot}${path.sep}`)) {
+        return
+    }
+
+    throw new Error(`测试进程拒绝打开非隔离数据库：${databasePath}`)
+}
+
+export function closeDatabase() {
+    if (databaseInstance) {
+        databaseInstance.close()
+        databaseInstance = null
+    }
+}
+
+/**
+ * 单测专用：关连接并准备下次 getDatabase() 使用新路径（默认 :memory:）。
+ * 会设置 NODE_ENV=test，与 package.json test 脚本一致。
+ */
+export function resetDatabaseForTest(databasePath = ':memory:') {
+    process.env.NODE_ENV = 'test'
+    process.env.SQLITE_DATABASE_PATH = databasePath
+    closeDatabase()
+}
 
 /**
  * SQLite 连接在当前进程内复用一份，先满足一期单进程本地运行场景。
@@ -13,11 +56,18 @@ export function getDatabase() {
         return databaseInstance
     }
 
-    ensureDataDirectory()
+    const databasePath = resolveDatabasePath()
+    assertDatabasePathAllowed(databasePath)
 
-    databaseInstance = new DatabaseSync(SQLITE_DATABASE_PATH)
+    if (databasePath !== ':memory:') {
+        ensureDataDirectory()
+    }
+
+    databaseInstance = new DatabaseSync(databasePath)
     databaseInstance.exec('PRAGMA foreign_keys = ON;')
-    databaseInstance.exec('PRAGMA journal_mode = WAL;')
+    if (databasePath !== ':memory:') {
+        databaseInstance.exec('PRAGMA journal_mode = WAL;')
+    }
 
     return databaseInstance
 }
