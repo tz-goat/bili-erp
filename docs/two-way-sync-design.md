@@ -94,7 +94,7 @@
 两条规则：
 
 - **重复提交**：同一幂等键已有 `pending/running` 意图时，返回既有意图，不新建。
-- **源前提 vs 目标态**：`move` 的「源夹已不含它」判 `conflict`（外部动过了，且不知道它去了哪）；`remove`/`add`/`delete_folder` 的「目标态已达成」判成功（`resolution = already_at_target`）。
+- **源前提 vs 目标态**：`move` 执行时**先直接 POST** `resource/move`；仅当返回 `11010` 或网络重试前，再翻页查该 avid 是否在源夹 / 目标夹——不在源且在目标 → `already_at_target`；两边都没有 → `conflict`；仍在源 → 可继续写或落 `failed`。`remove`/`add`/`delete_folder` 的「目标态已达成」判成功（`resolution = already_at_target`）。
 
 `create_folder` 暂不纳入（见第 12 节）。若将来纳入，因 B 站新建收藏夹**不幂等**（重试会建重复夹），必须额外维护「本地夹 ↔ 远端 `media_id`」映射与客户端稳定去重键。
 
