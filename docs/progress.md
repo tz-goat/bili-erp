@@ -121,7 +121,7 @@
 | 6.3 | 写回同步状态模型：`sync_intents` / `sync_attempts` schema（含原迭代 3.3） | 已定 | 完成 | — |
 | 6.4 | 只读叠加：列表按 `source` 事实渲染 + 意图标记                 | 已定 | 完成 | 完成 |
 | 6.5 | 写回执行器：单串行、FIFO、显式触发、保守重试（首个 op：`rename_folder`；后端 mock 测试通过；测试收藏夹真机改名 + 改回已验证） | 已定 | 完成 | —      |
-| 6.6 | 同步中心页（待同步 / 冲突 / 失败 / 历史）                     | 未定 | 未开始 | 未开始 |
+| 6.6 | 同步中心页（Dense table 单列表；`/sync`；冲突可 rebase） | 已定 | 完成 | 完成 |
 | 6.7 | 废弃 `item_sync_status`，`workspace-view.sync` 改为意图派生   | 已定 | 部分（读路径已切意图派生；表未删） | —      |
 
 ## 7. 口径说明
@@ -150,4 +150,5 @@
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。
 - **冲突恢复口径（保守策略）**：远端标题 ≠ 基线时 intent 置 `conflict` 并停手，不自动覆盖。恢复流程为：刷新单夹拉到远端标题 → 取消冲突 intent → 以新基线重建改名 intent → 执行。真机已在测试收藏夹上走通一遍。
+- **同步中心 UI 口径（6.6）**：独立路由 `/sync`（React Router）；单列表 Dense table（原型 A），无多 Tab；「执行待同步」作兜底。冲突行 `POST .../rebase` 后由前端自动 `/run`。工作区「改名并同步」：入队后关弹窗并自动 `/run`，成功/失败/冲突页内反馈；失败去同步中心重试。API 创建仍只入队。契约见 [sync-center-contract.md](file:///Users/dateng/pl-dashboard-2610/docs/sync-center-contract.md)。原型变体留在分支 `1207-prototype-sync-center`。
 - **B 站登录态口径**：扫码整段 Cookie 写入 `data/bili-credentials.json` 后优先于 `.env`；`-101`/`-111` 置进程内锁定并返回 `bili_auth_required`；扫码成功不解锁前不自动续跑导入；操作历史日志由 6.6 `sync_attempts` 承载，不单开 ERP 日志页

@@ -15,6 +15,8 @@ const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js'
 const {
     cancelSyncIntent,
     createRenameFolderIntent,
+    listSyncIntents,
+    rebaseConflictRenameIntent,
     retrySyncIntent,
     runPendingSyncIntents
 } = await import('./sync-executor.js')
@@ -266,7 +268,7 @@ describe('runPendingSyncIntents', () => {
         await runPendingSyncIntents({ writer, sleepFn: noSleep })
 
         const statuses = getDatabase().prepare(`
-            SELECT status FROM ${TABLES.syncIntents} ORDER BY created_at ASC
+            SELECT status FROM ${TABLES.syncIntents} ORDER BY created_at ASC, id ASC
         `).all().map((row) => row.status)
 
         assert.deepEqual(statuses, ['failed', 'pending'])
@@ -277,6 +279,82 @@ describe('runPendingSyncIntents', () => {
 
         assert.equal(retrySyncIntent(intentId).error, 'sync_intent_not_actionable')
         assert.equal(cancelSyncIntent(intentId).ok, true)
+        assert.equal(readIntent().status, 'cancelled')
+    })
+})
+
+describe('listSyncIntents / rebaseConflictRenameIntent', () => {
+    test('列表返回可读 DTO，并可按 status 过滤', () => {
+        createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        const items = listSyncIntents()
+        assert.equal(items.length, 1)
+        assert.equal(items[0].opType, 'rename_folder')
+        assert.equal(items[0].folderId, FOLDER_ID)
+        assert.equal(items[0].folderTitle, ORIGINAL_TITLE)
+        assert.equal(items[0].currentFolderTitle, ORIGINAL_TITLE)
+        assert.equal(items[0].targetTitle, NEW_TITLE)
+        assert.equal(items[0].baselineTitle, ORIGINAL_TITLE)
+
+        assert.equal(listSyncIntents({ status: 'conflict' }).length, 0)
+        assert.equal(listSyncIntents({ status: 'pending' }).length, 1)
+    })
+
+    test('冲突可 rebase：取消旧 intent、刷新后以原目标重建 pending', async () => {
+        const { intentId } = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        await runPendingSyncIntents({
+            writer: makeWriter({ info: { title: '别人改过的名字', intro: '', attr: 0 } }),
+            sleepFn: noSleep
+        })
+        assert.equal(readIntent().status, 'conflict')
+
+        const remoteTitle = '别人改过的名字'
+        const result = await rebaseConflictRenameIntent({
+            intentId,
+            refreshFolder: async () => {
+                getDatabase().prepare(`
+                    UPDATE ${TABLES.sourceFolders} SET title = ? WHERE id = ?
+                `).run(remoteTitle, FOLDER_ID)
+                return { outcome: 'ok', folderId: FOLDER_ID }
+            }
+        })
+
+        assert.equal(result.ok, true)
+        assert.equal(result.cancelledIntentId, intentId)
+        assert.equal(result.remoteTitle, remoteTitle)
+        assert.ok(result.newIntentId)
+
+        const rows = getDatabase().prepare(`
+            SELECT id, status FROM ${TABLES.syncIntents} ORDER BY created_at ASC
+        `).all()
+        assert.equal(rows.length, 2)
+        assert.equal(rows[0].status, 'cancelled')
+        assert.equal(rows[1].status, 'pending')
+        assert.equal(rows[1].id, result.newIntentId)
+        assert.equal(readFolderTitle(), remoteTitle)
+
+        const pending = listSyncIntents({ status: 'pending' })[0]
+        assert.equal(pending.targetTitle, NEW_TITLE)
+        assert.equal(pending.baselineTitle, remoteTitle)
+    })
+
+    test('非 conflict 不可 rebase；刷新失败时已取消且不建新意图', async () => {
+        const { intentId } = createRenameFolderIntent({ folderId: FOLDER_ID, input: { title: NEW_TITLE } })
+        assert.equal((await rebaseConflictRenameIntent({ intentId })).error, 'sync_intent_not_actionable')
+
+        await runPendingSyncIntents({
+            writer: makeWriter({ info: { title: '外部名', intro: '', attr: 0 } }),
+            sleepFn: noSleep
+        })
+
+        const conflictId = readIntent().id
+        const failed = await rebaseConflictRenameIntent({
+            intentId: conflictId,
+            refreshFolder: async () => ({ outcome: 'failed', errorMessage: 'network down' })
+        })
+
+        assert.equal(failed.error, 'rebase_refresh_failed')
+        assert.equal(failed.cancelledIntentId, conflictId)
+        assert.equal(countIntents(), 1)
         assert.equal(readIntent().status, 'cancelled')
     })
 })

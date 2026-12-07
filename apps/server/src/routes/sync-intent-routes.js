@@ -3,7 +3,9 @@ import express from 'express'
 import {
     cancelSyncIntent,
     createRenameFolderIntent,
+    listSyncAttempts,
     listSyncIntents,
+    rebaseConflictRenameIntent,
     retrySyncIntent,
     runPendingSyncIntents
 } from '../application/sync-executor.js'
@@ -13,6 +15,7 @@ import {
     SYNC_INTENT_NOT_ACTIONABLE,
     SYNC_INTENT_NOT_FOUND,
     SYNC_NOTHING_TO_CHANGE,
+    SYNC_REBASE_REFRESH_FAILED,
     SYNC_RUN_ALREADY_RUNNING
 } from '../domain/sync-intent.js'
 
@@ -24,18 +27,22 @@ const ERROR_STATUS = {
     [SYNC_INTENT_NOT_FOUND]: 404,
     [SYNC_INTENT_NOT_ACTIONABLE]: 409,
     [SYNC_RUN_ALREADY_RUNNING]: 409,
-    [SYNC_IMPORT_RUNNING]: 409
+    [SYNC_IMPORT_RUNNING]: 409,
+    [SYNC_REBASE_REFRESH_FAILED]: 502
 }
 
 /**
- * 写回意图路由。只负责入队、触发、重试、取消、列表，不直接调用 B 站。
+ * 写回意图路由。只负责入队、触发、重试、取消、冲突重建、列表，不直接调用 B 站。
  */
 export function createSyncIntentRoutes() {
     const router = express.Router()
 
-    router.get('/', (_req, res) => {
+    router.get('/', (req, res) => {
         try {
-            res.json({ items: listSyncIntents() })
+            const status = typeof req.query.status === 'string' ? req.query.status.trim() : null
+            const limitRaw = Number(req.query.limit)
+            const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100
+            res.json({ items: listSyncIntents({ status, limit }) })
         } catch (error) {
             res.status(500).json({ error: error.message })
         }
@@ -68,6 +75,28 @@ export function createSyncIntentRoutes() {
                 return
             }
 
+            res.json(result)
+        } catch (error) {
+            res.status(500).json({ error: error.message })
+        }
+    })
+
+    router.get('/:intentId/attempts', (req, res) => {
+        const result = listSyncAttempts(req.params.intentId)
+        if (result.error) {
+            res.status(ERROR_STATUS[result.error] || 400).json(result)
+            return
+        }
+        res.json(result)
+    })
+
+    router.post('/:intentId/rebase', async (req, res) => {
+        try {
+            const result = await rebaseConflictRenameIntent({ intentId: req.params.intentId })
+            if (result.error) {
+                res.status(ERROR_STATUS[result.error] || 400).json(result)
+                return
+            }
             res.json(result)
         } catch (error) {
             res.status(500).json({ error: error.message })

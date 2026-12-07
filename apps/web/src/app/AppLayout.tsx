@@ -1,4 +1,5 @@
 import { Button, Layout, Space, Typography } from 'antd'
+import { Link } from 'react-router-dom'
 
 import { BiliQrLoginModal } from '../features/auth/BiliQrLoginModal'
 import { useBiliAuthShell } from '../features/auth/useBiliAuthShell'
@@ -30,6 +31,9 @@ export function AppLayout() {
                     视频收藏后台
                 </Typography.Title>
                 <Space size={8}>
+                    <Link to="/sync">
+                        <Button size="small">同步中心</Button>
+                    </Link>
                     <Button size="small" onClick={() => void auth.openLoginModal()}>
                         更新登录
                     </Button>

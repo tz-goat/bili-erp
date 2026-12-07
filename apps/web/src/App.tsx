@@ -1,16 +1,24 @@
 import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import { AppLayout } from './app/AppLayout'
+import { SyncCenterPage } from './features/sync-center/SyncCenterPage'
 
 /**
- * 应用根组件：只负责注入 antd 的中文文案，再挂上布局壳。
- * 后续的全局主题、路由都挂在这一层，避免散到页面组件里。
+ * 应用根：antd 中文 + React Router。
+ * `/` 工作区；`/sync` 同步中心（Dense table）。
  */
 export default function App() {
     return (
         <ConfigProvider locale={zhCN}>
-            <AppLayout />
+            <BrowserRouter>
+                <Routes>
+                    <Route path="/" element={<AppLayout />} />
+                    <Route path="/sync" element={<SyncCenterPage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+            </BrowserRouter>
         </ConfigProvider>
     )
 }
