@@ -77,6 +77,18 @@ export async function fetchAllFolderItems(mediaId) {
     throw new Error(`exceeded max pages while importing folder: mediaId=${mediaId} maxPages=${IMPORT_MAX_PAGES_PER_FOLDER}`)
 }
 
+/**
+ * 读取单个收藏夹的最新元数据（标题、简介、数量等）。
+ * 单夹刷新必须先调用它，不能复用本地 raw_json，否则外部改名无法刷新进来。
+ */
+export async function fetchFolderInfo(mediaId) {
+    const body = await fetchBiliJson(`https://api.bilibili.com/x/v3/fav/folder/info?media_id=${encodeURIComponent(mediaId)}`)
+    if (!body.data) {
+        throw new Error(`upstream missing folder info: mediaId=${mediaId}`)
+    }
+    return body.data
+}
+
 function isValidHasMoreValue(value) {
     return value === 0 || value === 1 || typeof value === 'boolean'
 }

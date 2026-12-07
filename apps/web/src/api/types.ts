@@ -120,7 +120,12 @@ export type WorkspaceViewItem = {
         candidateCount: number
         topCandidate: SuggestionTopCandidate | null
     }
-    sync: { status: string; targetFolderId: string | null; lastAttemptedAt: string | null }
+    sync: {
+        status: string
+        targetFolderId: string | null
+        lastAttemptedAt: string | null
+        overlayMarks: string[]
+    }
     /** folder 容器下恒为占位对象，字段值为 null。 */
     watchLater: { status: string | null; processedAt: string | null }
 }

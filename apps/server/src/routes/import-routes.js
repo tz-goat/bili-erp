@@ -1,7 +1,13 @@
 import express from 'express'
 
 import { DEFAULT_BILI_MID } from '../config/env.js'
-import { getImportRun, getLatestImportRun, startImport } from '../application/import-all.js'
+import {
+    getImportRun,
+    getLatestImportRun,
+    refreshSingleFolder,
+    startImport
+} from '../application/import-all.js'
+import { FOLDER_NOT_FOUND } from '../domain/folder-refresh.js'
 
 /**
  * 一期先把导入 run 的三个接口接出来，满足初始化和冷启动判断。
@@ -23,6 +29,31 @@ export function createImportRoutes() {
             }
 
             res.json(latestRun)
+        } catch (error) {
+            res.status(500).json({ error: error.message })
+        }
+    })
+
+    router.post('/folders/:folderId/refresh', async (req, res) => {
+        try {
+            const mid = typeof req.body?.mid === 'string' && req.body.mid.trim()
+                ? req.body.mid.trim()
+                : DEFAULT_BILI_MID
+            const folderId = req.params.folderId
+
+            const result = await refreshSingleFolder({ mid, folderId })
+
+            if (result?.error === FOLDER_NOT_FOUND) {
+                res.status(404).json({ error: FOLDER_NOT_FOUND, folderId })
+                return
+            }
+
+            if (result?.error) {
+                res.status(409).json(result)
+                return
+            }
+
+            res.json(result)
         } catch (error) {
             res.status(500).json({ error: error.message })
         }
