@@ -10,6 +10,7 @@ import {
     cancelSyncIntent,
     createMoveIntent,
     createRenameFolderIntent,
+    createSyncIntent,
     listSyncIntents,
     rebaseConflictRenameIntent,
     retrySyncIntent,
@@ -498,6 +499,68 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         assert.equal(summary.stopReason, 'bili_auth_required')
         assert.equal(readIntent().status, 'failed')
         assert.equal(readIntent().attempt_count, 1)
+    })
+
+    test('11010 后探测抛鉴权：failed 非 conflict', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        const writer = makeWriter({
+            moveResource: async () => {
+                throw new BiliWriteError('content missing', { code: 11010 })
+            },
+            folderContainsAvid: async () => {
+                throw new BiliAuthRequiredError()
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.failed, 1)
+        assert.equal(readIntent().status, 'failed')
+        assert.equal(summary.stopReason, 'bili_auth_required')
+    })
+
+    test('人工重试 failed move：先探测，已在目标夹则不再 POST', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
+        let probeCalls = 0
+        const writer = makeWriter({
+            moveResource: async () => {
+                moveCalls += 1
+                throw new BiliAuthRequiredError()
+            },
+            folderContainsAvid: async (mediaId, avid) => {
+                probeCalls += 1
+                return avid === AVID && mediaId === TARGET_SOURCE_FOLDER_ID
+            }
+        })
+
+        const first = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+        assert.equal(first.failed, 1)
+        assert.equal(moveCalls, 1)
+        assert.equal(probeCalls, 0)
+
+        const intentId = readIntent().id
+        retrySyncIntent(intentId)
+
+        const second = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+        assert.equal(second.succeeded, 1)
+        assert.equal(moveCalls, 1, '重试应先探测，已在目标夹则不再 POST')
+        assert.equal(probeCalls, 2)
+        assert.equal(readIntent().resolution, 'already_at_target')
+    })
+})
+
+describe('createSyncIntent', () => {
+    test('未知 opType 拒绝入队', () => {
+        const result = createSyncIntent({
+            opType: 'copy',
+            folderId: FOLDER_ID,
+            targetFolderId: TARGET_FOLDER_ID,
+            itemId: ITEM_ID
+        })
+        assert.equal(result.error, 'unsupported_op_type')
     })
 })
 

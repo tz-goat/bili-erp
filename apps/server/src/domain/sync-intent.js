@@ -63,6 +63,7 @@ export const SYNC_TARGET_FOLDER_REQUIRED = 'target_folder_required'
 export const SYNC_ITEM_REQUIRED = 'item_required'
 export const SYNC_SAME_FOLDER = 'same_folder'
 export const SYNC_ITEM_NOT_IN_SOURCE = 'item_not_in_source'
+export const SYNC_UNSUPPORTED_OP_TYPE = 'unsupported_op_type'
 
 /** 列表 status 查询别名 → 实际 status 集合。 */
 export function resolveSyncIntentStatusFilter(status) {
