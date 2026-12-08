@@ -1,52 +1,25 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 
+import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
+import { getDatabase } from '../adapters/db/sqlite.js'
 import {
     ITEM_NOT_FOUND,
     INVALID_TARGET_FOLDER,
     SUGGESTION_GROUP_ITEM_MISMATCH
 } from '../domain/item-decision.js'
-
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-decision-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
-const { confirmItemDecision } = await import('./confirm-item-decision.js')
+import { confirmItemDecision } from './confirm-item-decision.js'
 
 const MID = '39640918'
 const NOW = '2026-11-10T02:00:00.000Z'
 
-const CLEAR_ORDER = [
-    TABLES.itemSuggestions,
-    TABLES.itemDecisions,
-    TABLES.folderProfiles,
-    TABLES.keyFolders,
-    TABLES.sourceFolderItems,
-    TABLES.sourceItems,
-    TABLES.sourceFolders
-]
-
-before(() => {
-    migrateDatabase()
-})
-
 beforeEach(() => {
-    const database = getDatabase()
-    for (const table of CLEAR_ORDER) {
-        database.prepare(`DELETE FROM ${table}`).run()
-    }
+    bootstrapMemoryDatabase()
 })
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 
 describe('confirmItemDecision', () => {

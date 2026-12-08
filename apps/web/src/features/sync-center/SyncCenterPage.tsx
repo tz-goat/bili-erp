@@ -108,7 +108,17 @@ export function SyncCenterPage() {
             title: '操作',
             dataIndex: 'opType',
             width: 120,
-            render: (opType: string) => (opType === 'rename_folder' ? '改名' : opType)
+            render: (opType: string) => {
+                if (opType === 'rename_folder') {
+                    return '改名'
+                }
+
+                if (opType === 'move') {
+                    return '移动'
+                }
+
+                return opType
+            }
         },
         {
             title: '收藏夹 → 目标名',
@@ -236,15 +246,23 @@ function RowActions({
         )
     }
     if (intent.status === 'conflict') {
+        if (intent.opType === 'rename_folder') {
+            return (
+                <Space size={4}>
+                    <Button size="small" type="primary" loading={busy} onClick={onRebase}>
+                        刷新并重建
+                    </Button>
+                    <Button size="small" loading={busy} onClick={onCancel}>
+                        取消
+                    </Button>
+                </Space>
+            )
+        }
+
         return (
-            <Space size={4}>
-                <Button size="small" type="primary" loading={busy} onClick={onRebase}>
-                    刷新并重建
-                </Button>
-                <Button size="small" loading={busy} onClick={onCancel}>
-                    取消
-                </Button>
-            </Space>
+            <Button size="small" loading={busy} onClick={onCancel}>
+                取消
+            </Button>
         )
     }
     return <Typography.Text type="secondary">—</Typography.Text>

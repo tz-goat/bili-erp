@@ -10,6 +10,9 @@ type TransferWatchLaterModalProps = {
     confirming: boolean
     onClose: () => void
     onConfirm: (targetFolderId: string) => void
+    title?: string
+    description?: string
+    okText?: string
 }
 
 /**
@@ -21,7 +24,10 @@ export function TransferWatchLaterModal({
     folders,
     confirming,
     onClose,
-    onConfirm
+    onConfirm,
+    title = '转存到收藏夹',
+    description,
+    okText = '确认转存'
 }: TransferWatchLaterModalProps) {
     const [targetFolderId, setTargetFolderId] = useState<string | null>(null)
 
@@ -33,7 +39,7 @@ export function TransferWatchLaterModal({
 
     return (
         <Modal
-            title="转存到收藏夹"
+            title={title}
             open={open}
             onCancel={confirming ? undefined : onClose}
             onOk={() => {
@@ -41,14 +47,14 @@ export function TransferWatchLaterModal({
                     onConfirm(targetFolderId)
                 }
             }}
-            okText="确认转存"
+            okText={okText}
             cancelText="取消"
             confirmLoading={confirming}
             okButtonProps={{ disabled: !targetFolderId }}
             destroyOnHidden
         >
             <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
-                「{itemTitle}」只记录本地转存意图，不会写回 B 站。
+                {description ?? `「${itemTitle}」只记录本地转存意图，不会写回 B 站。`}
             </Typography.Paragraph>
             {folders.length === 0 ? (
                 <Alert type="warning" showIcon message="还没有可转入的收藏夹，请先完成收藏夹导入。" />

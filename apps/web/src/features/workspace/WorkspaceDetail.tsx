@@ -23,7 +23,7 @@ import type { CSSProperties } from 'react'
 import { refreshFolder } from '../../api/imports'
 import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
-import { createRenameFolderIntent } from '../../api/sync-intents'
+import { createMoveIntent, createRenameFolderIntent } from '../../api/sync-intents'
 import { transferWatchLaterItem } from '../../api/watch-later'
 import { ApiError } from '../../api/client'
 import { triggerSyncRunWithFeedback } from '../sync-center/triggerSyncRunWithFeedback'
@@ -90,6 +90,7 @@ type ColumnActions = {
     busyItemId: string | null
     onGenerate: (item: WorkspaceViewItem) => void
     onTransfer: (item: WorkspaceViewItem) => void
+    onMove: (item: WorkspaceViewItem) => void
 }
 
 type ColumnMode = 'folderOrganize' | 'watchLater' | 'keyFolder'
@@ -257,16 +258,26 @@ function createColumns(
             title: '操作',
             key: 'actions',
             fixed: 'right',
-            width: 100,
+            width: 150,
             render: (_, item) => (
-                <Button
-                    type="link"
-                    size="small"
-                    loading={actions.busyItemId === item.id}
-                    onClick={() => actions.onGenerate(item)}
-                >
-                    生成建议
-                </Button>
+                <Space size={4}>
+                    <Button
+                        type="link"
+                        size="small"
+                        loading={actions.busyItemId === item.id}
+                        onClick={() => actions.onMove(item)}
+                    >
+                        移动
+                    </Button>
+                    <Button
+                        type="link"
+                        size="small"
+                        loading={actions.busyItemId === item.id}
+                        onClick={() => actions.onGenerate(item)}
+                    >
+                        生成建议
+                    </Button>
+                </Space>
             )
         }
     ]
@@ -299,6 +310,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [confirmingFolderId, setConfirmingFolderId] = useState<string | null>(null)
     const [transferItem, setTransferItem] = useState<WorkspaceViewItem | null>(null)
     const [transferring, setTransferring] = useState(false)
+    const [moveItem, setMoveItem] = useState<WorkspaceViewItem | null>(null)
+    const [moving, setMoving] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
     const [renameOpen, setRenameOpen] = useState(false)
     const [renameTitle, setRenameTitle] = useState('')
@@ -325,6 +338,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const canUnmark = keyFolderIds.length > 1
     const pagination = view?.list.pagination
     const columnMode: ColumnMode = isWatchLater ? 'watchLater' : isKeyFolder ? 'keyFolder' : 'folderOrganize'
+    const moveTargetFolders = transferFolders.filter((folder) => folder.id !== container.id)
 
     const handleTableChange: TableProps<WorkspaceViewItem>['onChange'] = (_pagination, _filters, sorter) => {
         const activeSorter = Array.isArray(sorter) ? sorter[0] : sorter
@@ -382,6 +396,36 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         } catch (err) {
             message.error(err instanceof Error ? err.message : '生成建议失败')
         } finally {
+            setBusyItemId(null)
+        }
+    }
+
+    const handleMoveConfirm = async (targetFolderId: string) => {
+        if (!moveItem || container.type !== 'folder') {
+            return
+        }
+
+        setMoving(true)
+        setBusyItemId(moveItem.id)
+        try {
+            await createMoveIntent({
+                opType: 'move',
+                folderId: container.id,
+                targetFolderId,
+                itemId: moveItem.id
+            })
+            setMoveItem(null)
+            setMoving(false)
+            await triggerSyncRunWithFeedback({
+                onSucceeded: () => {
+                    onSidebarReload()
+                    reload()
+                }
+            })
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : '入队失败')
+        } finally {
+            setMoving(false)
             setBusyItemId(null)
         }
     }
@@ -625,7 +669,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                 {
                                     busyItemId,
                                     onGenerate: handleGenerate,
-                                    onTransfer: setTransferItem
+                                    onTransfer: setTransferItem,
+                                    onMove: setMoveItem
                                 },
                                 columnMode
                             )}
@@ -708,6 +753,18 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 confirming={transferring}
                 onClose={() => setTransferItem(null)}
                 onConfirm={handleTransferConfirm}
+            />
+
+            <TransferWatchLaterModal
+                open={moveItem != null}
+                itemTitle={moveItem?.title ?? ''}
+                folders={moveTargetFolders}
+                confirming={moving}
+                title="移动到收藏夹"
+                description={`「${moveItem?.title ?? ''}」将写回 B 站并从当前收藏夹移出。`}
+                okText="移动并同步"
+                onClose={() => setMoveItem(null)}
+                onConfirm={handleMoveConfirm}
             />
         </>
     )

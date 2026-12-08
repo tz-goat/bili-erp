@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/http/start-server.js",
     "dev": "node --watch src/http/start-server.js",
-    "test": "node --test"
+    "test": "NODE_ENV=test SQLITE_DATABASE_PATH=:memory: node --test"
   },
   "dependencies": {
     "ejs": "^7.0.2",

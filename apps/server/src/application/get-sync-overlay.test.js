@@ -1,37 +1,23 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 
+import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
+import { getDatabase } from '../adapters/db/sqlite.js'
 import { SYNC_OVERLAY_MARK } from '../domain/sync-intent.js'
-
-const databasePath = path.join(os.tmpdir(), `pl-dashboard-sync-overlay-test-${crypto.randomUUID()}.sqlite`)
-process.env.SQLITE_DATABASE_PATH = databasePath
-
-const { getDatabase, migrateDatabase } = await import('../adapters/db/sqlite.js')
-const { deriveItemSyncMap } = await import('./get-sync-overlay.js')
+import { deriveItemSyncMap } from './get-sync-overlay.js'
 
 const SOURCE_FOLDER_ID = 'folder_src'
 const TARGET_FOLDER_ID = 'folder_tgt'
 const ITEM_ID = 'item_a'
 const NOW = '2026-12-04T02:00:00.000Z'
 
-before(() => {
-    migrateDatabase()
-})
-
 beforeEach(() => {
-    getDatabase().prepare(`DELETE FROM ${TABLES.syncIntents}`).run()
+    bootstrapMemoryDatabase()
 })
 
 after(() => {
-    getDatabase().close()
-    for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(`${databasePath}${suffix}`, { force: true })
-    }
+    teardownMemoryDatabase()
 })
 
 describe('deriveItemSyncMap', () => {
