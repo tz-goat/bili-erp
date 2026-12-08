@@ -8,12 +8,16 @@ export type SyncIntentStatus =
     | 'succeeded'
     | 'cancelled'
 
+export type SyncIntentOpType = 'rename_folder' | 'move'
+
 export type SyncIntentItem = {
     id: string
-    opType: string
+    opType: SyncIntentOpType | (string & {})
     status: SyncIntentStatus
     resolution: string | null
     folderId: string | null
+    itemId?: string | null
+    itemTitle?: string | null
     /** 意图创建时的基线名（历史展示用，不随活数据变） */
     folderTitle: string | null
     /** 当前 source_folders.title（活数据，可选） */
@@ -47,14 +51,13 @@ export function createRenameFolderIntent(body: { folderId: string; title: string
 }
 
 export function createMoveIntent(body: {
-    opType: 'move'
     folderId: string
     targetFolderId: string
     itemId: string
 }) {
     return request<{ created: boolean; intentId: string }>('/api/sync-intents', {
         method: 'POST',
-        body: JSON.stringify(body)
+        body: JSON.stringify({ ...body, opType: 'move' })
     })
 }
 

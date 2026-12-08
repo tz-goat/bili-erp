@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Alert, Modal, Select, Typography } from 'antd'
 
 import type { SidebarItem } from '../../api/types'
 
-type TransferWatchLaterModalProps = {
+type SelectTargetFolderModalProps = {
     open: boolean
     itemTitle: string
     folders: SidebarItem[]
@@ -15,10 +15,8 @@ type TransferWatchLaterModalProps = {
     okText?: string
 }
 
-/**
- * 稍后再看本地转存：只选目标收藏夹，不写 note，也不写回平台。
- */
-export function TransferWatchLaterModal({
+/** 选择目标收藏夹（稍后再看本地转存 / 普通夹移动写回共用）。 */
+export function SelectTargetFolderModal({
     open,
     itemTitle,
     folders,
@@ -28,17 +26,12 @@ export function TransferWatchLaterModal({
     title = '转存到收藏夹',
     description,
     okText = '确认转存'
-}: TransferWatchLaterModalProps) {
+}: SelectTargetFolderModalProps) {
     const [targetFolderId, setTargetFolderId] = useState<string | null>(null)
-
-    useEffect(() => {
-        if (open) {
-            setTargetFolderId(null)
-        }
-    }, [open])
 
     return (
         <Modal
+            key={open ? `pick-${itemTitle}` : 'closed'}
             title={title}
             open={open}
             onCancel={confirming ? undefined : onClose}
@@ -57,7 +50,7 @@ export function TransferWatchLaterModal({
                 {description ?? `「${itemTitle}」只记录本地转存意图，不会写回 B 站。`}
             </Typography.Paragraph>
             {folders.length === 0 ? (
-                <Alert type="warning" showIcon message="还没有可转入的收藏夹，请先完成收藏夹导入。" />
+                <Alert type="warning" showIcon message="没有可选的目标收藏夹，请先完成收藏夹导入。" />
             ) : (
                 <Select
                     showSearch

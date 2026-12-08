@@ -121,15 +121,29 @@ export function SyncCenterPage() {
             }
         },
         {
-            title: '收藏夹 → 目标名',
-            key: 'rename',
-            render: (_, row) => (
-                <span>
-                    <Typography.Text>{row.folderTitle ?? row.folderId ?? '—'}</Typography.Text>
-                    <Typography.Text type="secondary"> → </Typography.Text>
-                    <Typography.Text strong>{row.targetTitle ?? '—'}</Typography.Text>
-                </span>
-            )
+            title: '内容',
+            key: 'content',
+            render: (_, row) => {
+                const folderLine = (
+                    <span>
+                        <Typography.Text>{row.folderTitle ?? row.folderId ?? '—'}</Typography.Text>
+                        <Typography.Text type="secondary"> → </Typography.Text>
+                        <Typography.Text strong>{row.targetTitle ?? '—'}</Typography.Text>
+                    </span>
+                )
+
+                if (row.opType === 'move') {
+                    return (
+                        <span>
+                            <Typography.Text>{row.itemTitle ?? row.itemId ?? '—'}</Typography.Text>
+                            <Typography.Text type="secondary"> · </Typography.Text>
+                            {folderLine}
+                        </span>
+                    )
+                }
+
+                return folderLine
+            }
         },
         {
             title: '原因',
