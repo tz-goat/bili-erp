@@ -22,6 +22,7 @@ import {
     IMPORT_STATUS,
     SUPPORTED_IMPORT_SCOPES
 } from '../domain/import.js'
+import { reconcilePendingIntents } from './reconcile-pending-intents.js'
 import { mapWithConcurrencyLimit } from './request-pool.js'
 
 const runningImports = new Map()
@@ -261,6 +262,8 @@ export async function refreshSingleFolder({
         softInactivate: true,
         errorMessage: null
     })
+
+    reconcilePendingIntents({ folderId })
 
     return createFolderRefreshResult({
         runId,
@@ -598,6 +601,8 @@ function finalizeCompletedRun({
             runId
         })
     })
+
+    reconcilePendingIntents({})
 }
 
 function finalizeSingleFolderRefreshRun({ runId, folderId, itemCount, finishedAt, softInactivate, errorMessage }) {
