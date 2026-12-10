@@ -75,6 +75,10 @@ function shouldMarkConflict(intent, database) {
     return false
 }
 
+/**
+ * rename 的 pending 是否已过期（应标 conflict）。
+ * 与执行器 rename 前置条件一致：基线仍成立或目标标题已达成 → 仍可执行；否则视为外部已变。
+ */
 function isRenameStale(payload, baseline, database) {
     const folder = database.prepare(`
         SELECT title FROM ${TABLES.sourceFolders}
@@ -86,17 +90,24 @@ function isRenameStale(payload, baseline, database) {
     }
 
     const { title } = folder
+    // 快照仍等于入队时基线：前提未变，/run 仍可按 payload 改名
     if (title === baseline.title) {
         return false
     }
 
+    // 快照已是目标名：/run 会判 already_at_target，不算过期
     if (title === payload.title) {
         return false
     }
 
+    // 第三方改过名，baseline 失效
     return true
 }
 
+/**
+ * move 的 pending 是否已过期。
+ * 仍在源夹可移；只在目标夹则执行会 already_at_target；两边都没有则无法执行。
+ */
 function isMoveStale(payload, database) {
     const inSource = hasActiveMembership(database, payload.folderId, payload.itemId)
     const inTarget = hasActiveMembership(database, payload.targetFolderId, payload.itemId)
