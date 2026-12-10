@@ -38,7 +38,7 @@ import type {
 } from '../../api/types'
 import { FolderProfileEditModal } from './FolderProfileEditModal'
 import { ItemSuggestionModal } from './ItemSuggestionModal'
-import { TransferWatchLaterModal } from './TransferWatchLaterModal'
+import { SelectTargetFolderModal } from './SelectTargetFolderModal'
 import { useWorkspaceView } from './useWorkspaceView'
 
 const emptyStyle = { marginTop: 80 }
@@ -409,7 +409,6 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         setBusyItemId(moveItem.id)
         try {
             await createMoveIntent({
-                opType: 'move',
                 folderId: container.id,
                 targetFolderId,
                 itemId: moveItem.id
@@ -419,9 +418,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             await triggerSyncRunWithFeedback({
                 onSucceeded: () => {
                     onSidebarReload()
-                    reload()
                 }
             })
+            reload()
         } catch (err) {
             message.error(err instanceof Error ? err.message : '入队失败')
         } finally {
@@ -746,7 +745,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 onConfirm={handleConfirmCandidate}
             />
 
-            <TransferWatchLaterModal
+            <SelectTargetFolderModal
                 open={transferItem != null}
                 itemTitle={transferItem?.title ?? ''}
                 folders={transferFolders}
@@ -755,7 +754,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 onConfirm={handleTransferConfirm}
             />
 
-            <TransferWatchLaterModal
+            <SelectTargetFolderModal
                 open={moveItem != null}
                 itemTitle={moveItem?.title ?? ''}
                 folders={moveTargetFolders}

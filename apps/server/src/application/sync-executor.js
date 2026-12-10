@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 
 import * as favWrite from '../adapters/bili/fav-write.js'
-import { BiliWriteError } from '../adapters/bili/fav-write.js'
+import { isBiliContentMissingError } from '../adapters/bili/fav-write.js'
 import { fetchFolderInfo, folderContainsAvid } from '../adapters/bili/folders.js'
 import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { getRetryDelayMs, isRetryableBiliError, isThrottledBiliError, sleep } from '../adapters/bili/request-pacing.js'
@@ -20,6 +20,7 @@ import {
     SYNC_INTENT_OP_TYPE,
     SYNC_INTENT_STATUS,
     SYNC_ITEM_NOT_IN_SOURCE,
+    SYNC_UNSUPPORTED_OP_TYPE,
     SYNC_NOTHING_TO_CHANGE,
     SYNC_REBASE_REFRESH_FAILED,
     SYNC_RUN_ALREADY_RUNNING
@@ -36,8 +37,6 @@ const defaultWriter = {
     moveResource: favWrite.moveResource,
     folderContainsAvid
 }
-
-const BILI_MOVE_CONTENT_MISSING = 11010
 
 /** 全局单串行：同一进程内同一时刻只允许一轮写回。 */
 let activeRun = null
@@ -157,7 +156,7 @@ export function createMoveIntent({ folderId, targetFolderId, itemId }) {
     }
 
     const item = database.prepare(`
-        SELECT id, source_video_id
+        SELECT id, source_video_id, title
         FROM ${TABLES.sourceItems}
         WHERE id = $itemId
     `).get({ itemId: parsed.value.itemId })
@@ -206,7 +205,8 @@ export function createMoveIntent({ folderId, targetFolderId, itemId }) {
         payloadJson: JSON.stringify(payload),
         baselineJson: JSON.stringify({
             sourceFolderTitle: sourceFolder.title,
-            targetFolderTitle: targetFolder.title
+            targetFolderTitle: targetFolder.title,
+            itemTitle: item.title
         }),
         status: SYNC_INTENT_STATUS.pending,
         idempotencyKey,
@@ -214,6 +214,28 @@ export function createMoveIntent({ folderId, targetFolderId, itemId }) {
     })
 
     return { created: true, intentId }
+}
+
+/** Route 入队统一入口；缺省 opType 仍走 rename_folder，兼容现有前端。 */
+export function createSyncIntent(body = {}) {
+    const opType = body.opType ?? SYNC_INTENT_OP_TYPE.renameFolder
+
+    if (opType === SYNC_INTENT_OP_TYPE.move) {
+        return createMoveIntent({
+            folderId: body.folderId,
+            targetFolderId: body.targetFolderId,
+            itemId: body.itemId
+        })
+    }
+
+    if (opType === SYNC_INTENT_OP_TYPE.renameFolder) {
+        return createRenameFolderIntent({
+            folderId: body.folderId,
+            input: body
+        })
+    }
+
+    return { error: SYNC_UNSUPPORTED_OP_TYPE }
 }
 
 /**
@@ -243,7 +265,7 @@ export async function runPendingSyncIntents({ writer = defaultWriter, sleepFn = 
 async function executeQueue({ writer, sleepFn }) {
     const summary = { succeeded: 0, failed: 0, conflict: 0, stopped: false, stopReason: null }
     const pendingIntents = getDatabase().prepare(`
-        SELECT id, op_type, payload_json, baseline_json
+        SELECT id, op_type, payload_json, baseline_json, attempt_count
         FROM ${TABLES.syncIntents}
         WHERE status = $status
         ORDER BY created_at ASC, id ASC
@@ -276,7 +298,20 @@ async function executeIntent({ intent, writer, sleepFn }) {
         return executeMoveIntent({ intent, writer, sleepFn })
     }
 
-    return executeRenameIntent({ intent, writer, sleepFn })
+    if (intent.op_type === SYNC_INTENT_OP_TYPE.renameFolder) {
+        return executeRenameIntent({ intent, writer, sleepFn })
+    }
+
+    markIntentRunning(intent.id)
+    const attemptNo = bumpAttemptCount(intent.id)
+    const attemptId = startAttempt({ intentId: intent.id, attemptNo })
+    finishAttempt(attemptId, {
+        status: 'failed',
+        errorCode: SYNC_UNSUPPORTED_OP_TYPE,
+        errorMessage: `unsupported op_type: ${intent.op_type}`
+    })
+    finishIntent(intent.id, { status: SYNC_INTENT_STATUS.failed, resolution: null })
+    return { status: SYNC_INTENT_STATUS.failed, errorCode: SYNC_UNSUPPORTED_OP_TYPE }
 }
 
 async function executeRenameIntent({ intent, writer, sleepFn }) {
@@ -332,7 +367,7 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
 
     markIntentRunning(intent.id)
 
-    let mustProbeBeforeMove = false
+    let mustProbeBeforeMove = intent.attempt_count > 0
 
     for (let networkAttempt = 1; ; networkAttempt += 1) {
         const attemptNo = bumpAttemptCount(intent.id)
@@ -342,27 +377,13 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
             if (mustProbeBeforeMove) {
                 const precondition = await resolveMovePrecondition({ payload, writer })
 
-                if (precondition === 'already_at_target') {
-                    finishAttempt(attemptId, { status: 'succeeded' })
-                    applyMoveSuccessToSource({ payload })
-                    finishIntent(intent.id, {
-                        status: SYNC_INTENT_STATUS.succeeded,
-                        resolution: 'already_at_target'
+                if (precondition !== 'can_move') {
+                    return finishMoveFromPrecondition({
+                        intentId: intent.id,
+                        attemptId,
+                        payload,
+                        precondition
                     })
-                    return { status: SYNC_INTENT_STATUS.succeeded }
-                }
-
-                if (precondition === 'conflict') {
-                    finishAttempt(attemptId, {
-                        status: 'conflict',
-                        errorCode: SYNC_ERROR_CODE.movePrecondition,
-                        errorMessage: '源夹与目标夹均未含该视频，无法判定移动结果'
-                    })
-                    finishIntent(intent.id, {
-                        status: SYNC_INTENT_STATUS.conflict,
-                        resolution: null
-                    })
-                    return { status: SYNC_INTENT_STATUS.conflict, errorCode: SYNC_ERROR_CODE.movePrecondition }
                 }
 
                 mustProbeBeforeMove = false
@@ -383,15 +404,18 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
             })
             return { status: SYNC_INTENT_STATUS.succeeded }
         } catch (error) {
-            if (error instanceof BiliWriteError && error.code === BILI_MOVE_CONTENT_MISSING) {
-                const precondition = await resolveMovePrecondition({ payload, writer })
-                const moveOutcome = finishMoveFromPrecondition({
-                    intentId: intent.id,
-                    attemptId,
-                    payload,
-                    precondition
-                })
-                return moveOutcome
+            if (isBiliContentMissingError(error)) {
+                try {
+                    const precondition = await resolveMovePrecondition({ payload, writer })
+                    return finishMoveFromPrecondition({
+                        intentId: intent.id,
+                        attemptId,
+                        payload,
+                        precondition
+                    })
+                } catch (probeError) {
+                    error = probeError
+                }
             }
 
             const errorCode = classifyError(error)
@@ -444,22 +468,18 @@ function finishMoveFromPrecondition({ intentId, attemptId, payload, precondition
 
 /** @returns {'can_move' | 'already_at_target' | 'conflict'} */
 async function resolveMovePrecondition({ payload, writer }) {
-    try {
-        const inSource = await writer.folderContainsAvid(payload.srcMediaId, payload.avid)
-        const inTarget = await writer.folderContainsAvid(payload.tarMediaId, payload.avid)
+    const inSource = await writer.folderContainsAvid(payload.srcMediaId, payload.avid)
+    const inTarget = await writer.folderContainsAvid(payload.tarMediaId, payload.avid)
 
-        if (!inSource && inTarget) {
-            return 'already_at_target'
-        }
+    if (!inSource && inTarget) {
+        return 'already_at_target'
+    }
 
-        if (!inSource && !inTarget) {
-            return 'conflict'
-        }
-
-        return 'can_move'
-    } catch {
+    if (!inSource && !inTarget) {
         return 'conflict'
     }
+
+    return 'can_move'
 }
 
 /**
@@ -739,6 +759,8 @@ function mapIntentDto(row) {
         status: row.status,
         resolution: row.resolution,
         folderId: payload.folderId ?? null,
+        itemId: isMove ? (payload.itemId ?? null) : null,
+        itemTitle: isMove ? (baseline.itemTitle ?? null) : null,
         folderTitle: baselineTitle ?? row.folder_title ?? null,
         currentFolderTitle: row.folder_title ?? null,
         targetTitle,

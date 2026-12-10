@@ -2,8 +2,7 @@ import express from 'express'
 
 import {
     cancelSyncIntent,
-    createMoveIntent,
-    createRenameFolderIntent,
+    createSyncIntent,
     listSyncAttempts,
     listSyncIntents,
     rebaseConflictRenameIntent,
@@ -15,8 +14,8 @@ import {
     SYNC_IMPORT_RUNNING,
     SYNC_INTENT_NOT_ACTIONABLE,
     SYNC_INTENT_NOT_FOUND,
-    SYNC_INTENT_OP_TYPE,
     SYNC_ITEM_NOT_IN_SOURCE,
+    SYNC_UNSUPPORTED_OP_TYPE,
     SYNC_ITEM_REQUIRED,
     SYNC_NOTHING_TO_CHANGE,
     SYNC_REBASE_REFRESH_FAILED,
@@ -38,7 +37,8 @@ const ERROR_STATUS = {
     [SYNC_INTENT_NOT_ACTIONABLE]: 409,
     [SYNC_RUN_ALREADY_RUNNING]: 409,
     [SYNC_IMPORT_RUNNING]: 409,
-    [SYNC_REBASE_REFRESH_FAILED]: 502
+    [SYNC_REBASE_REFRESH_FAILED]: 502,
+    [SYNC_UNSUPPORTED_OP_TYPE]: 400
 }
 
 /**
@@ -60,17 +60,7 @@ export function createSyncIntentRoutes() {
 
     router.post('/', (req, res) => {
         try {
-            const opType = req.body?.opType
-            const result = opType === SYNC_INTENT_OP_TYPE.move
-                ? createMoveIntent({
-                    folderId: req.body?.folderId,
-                    targetFolderId: req.body?.targetFolderId,
-                    itemId: req.body?.itemId
-                })
-                : createRenameFolderIntent({
-                    folderId: req.body?.folderId,
-                    input: req.body
-                })
+            const result = createSyncIntent(req.body)
 
             if (result.error) {
                 res.status(ERROR_STATUS[result.error] || 400).json(result)

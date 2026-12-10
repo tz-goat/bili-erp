@@ -44,10 +44,22 @@ GET /api/sync-intents?status=&limit=
       "createdAt": "…",
       "updatedAt": "…",
       "finishedAt": "…"
+    },
+    {
+      "id": "intent_…",
+      "opType": "move",
+      "status": "pending",
+      "itemId": "item_12345",
+      "itemTitle": "视频标题（入队基线）",
+      "folderId": "folder_src",
+      "folderTitle": "源收藏夹（基线名）",
+      "targetTitle": "目标收藏夹（基线名）"
     }
   ]
 }
 ```
+
+`move` 行额外返回 `itemId` / `itemTitle`（来自 `baseline_json`，历史不可变）；列表「内容」列展示视频标题 + `源夹 → 目标夹`。
 
 ### 2.2 尝试记录
 
