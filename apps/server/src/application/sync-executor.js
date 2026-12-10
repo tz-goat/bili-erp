@@ -367,26 +367,20 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
 
     markIntentRunning(intent.id)
 
-    let mustProbeBeforeMove = intent.attempt_count > 0
-
     for (let networkAttempt = 1; ; networkAttempt += 1) {
         const attemptNo = bumpAttemptCount(intent.id)
         const attemptId = startAttempt({ intentId: intent.id, attemptNo })
 
         try {
-            if (mustProbeBeforeMove) {
-                const precondition = await resolveMovePrecondition({ payload, writer })
+            const precondition = await resolveMovePrecondition({ payload, writer })
 
-                if (precondition !== 'can_move') {
-                    return finishMoveFromPrecondition({
-                        intentId: intent.id,
-                        attemptId,
-                        payload,
-                        precondition
-                    })
-                }
-
-                mustProbeBeforeMove = false
+            if (precondition !== 'can_move') {
+                return finishMoveFromPrecondition({
+                    intentId: intent.id,
+                    attemptId,
+                    payload,
+                    precondition
+                })
             }
 
             await writer.moveResource({
@@ -422,7 +416,6 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
             finishAttempt(attemptId, { status: 'failed', errorCode, errorMessage: error.message })
 
             if (errorCode === SYNC_ERROR_CODE.network && networkAttempt < MAX_NETWORK_ATTEMPTS) {
-                mustProbeBeforeMove = true
                 await sleepFn(getRetryDelayMs(networkAttempt))
                 continue
             }
@@ -469,17 +462,18 @@ function finishMoveFromPrecondition({ intentId, attemptId, payload, precondition
 /** @returns {'can_move' | 'already_at_target' | 'conflict'} */
 async function resolveMovePrecondition({ payload, writer }) {
     const inSource = await writer.folderContainsAvid(payload.srcMediaId, payload.avid)
+
+    if (inSource) {
+        return 'can_move'
+    }
+
     const inTarget = await writer.folderContainsAvid(payload.tarMediaId, payload.avid)
 
-    if (!inSource && inTarget) {
+    if (inTarget) {
         return 'already_at_target'
     }
 
-    if (!inSource && !inTarget) {
-        return 'conflict'
-    }
-
-    return 'can_move'
+    return 'conflict'
 }
 
 /**

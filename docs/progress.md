@@ -149,6 +149,8 @@
 - **收藏夹说明完成态口径**：`purpose.trim()` 非空即完成。Agent 只草拟 `includeTopics` / `excludeTopics`。
 - **初始化表单边界**：表单提交时仍走现有 `PUT /api/folder-profiles/:folderId`，结构化字段统一传空值，避免此刻推翻接口结构
 - **写回与同步口径**：B 站为主权来源；一切写回先落成 `sync_intents`，人工触发、单串行、保守冲突；`pending` 意图只做只读叠加，不写进 `source_*`；`item_sync_status` 废弃，同步状态由意图派生（见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)）
+- **move 执行前探测口径**：POST 前先查源夹是否仍含该视频；不在源夹才查目标夹。源夹与目标夹都没有时标 `conflict`、不 POST（避免 B 站对已删视频仍返回 `code=0` 时本地误标成功）。`11010` 与网络重试后再探测。
+- **工作区「移动并同步」口径**：选目标夹后先刷新当前源夹；刷新成功后若快照中已无该视频（`item_not_in_source`）则不入队并提示，列表随刷新重载；刷新失败不入队。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。
 - **冲突恢复口径（保守策略）**：远端标题 ≠ 基线时 intent 置 `conflict` 并停手，不自动覆盖。恢复流程为：刷新单夹拉到远端标题 → 取消冲突 intent → 以新基线重建改名 intent → 执行。真机已在测试收藏夹上走通一遍。
