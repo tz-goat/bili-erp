@@ -5,6 +5,7 @@ import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/
 import { TABLES } from '../adapters/db/schema.js'
 import { getDatabase } from '../adapters/db/sqlite.js'
 import { FOLDER_REFRESH_OUTCOME } from '../domain/folder-refresh.js'
+import { SYNC_INTENT_OP_TYPE, SYNC_INTENT_STATUS } from '../domain/sync-intent.js'
 import { refreshSingleFolder } from './import-all.js'
 
 const MID = '39640918'
@@ -122,6 +123,23 @@ describe('refreshSingleFolder', () => {
         assert.equal(readFolderTitle(), ORIGINAL_TITLE)
     })
 
+    test('空夹刷新会软失效源归属并将相关 move pending 标 conflict', async () => {
+        insertFolder()
+        insertStaleMembership()
+        insertMovePendingIntent()
+
+        const result = await refreshSingleFolder({
+            mid: MID,
+            folderId: FOLDER_ID,
+            fetchFolderMedias: async () => [],
+            fetchFolderInfo
+        })
+
+        assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.okEmpty)
+        assert.equal(countActiveMemberships(), 0)
+        assert.equal(readMoveIntentStatus(), SYNC_INTENT_STATUS.conflict)
+    })
+
     test('拉取收藏项失败不软失效', async () => {
         insertFolder()
         insertStaleMembership()
@@ -177,4 +195,40 @@ function countActiveMemberships() {
 
 function readFolderTitle() {
     return getDatabase().prepare(`SELECT title FROM ${TABLES.sourceFolders} WHERE id = ?`).get(FOLDER_ID).title
+}
+
+const TARGET_FOLDER_ID = 'folder_777'
+
+function insertMovePendingIntent() {
+    getDatabase().prepare(`
+        INSERT INTO ${TABLES.sourceFolders} (
+            id, source_mid, source_folder_id, title, media_count, sort_order, created_at, updated_at
+        ) VALUES (?, ?, '777', '目标夹', 0, 0, ?, ?)
+    `).run(TARGET_FOLDER_ID, MID, NOW, NOW)
+
+    getDatabase().prepare(`
+        INSERT INTO ${TABLES.syncIntents} (
+            id, op_type, payload_json, baseline_json, status, idempotency_key,
+            attempt_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+    `).run(
+        'intent_move',
+        SYNC_INTENT_OP_TYPE.move,
+        JSON.stringify({
+            folderId: FOLDER_ID,
+            targetFolderId: TARGET_FOLDER_ID,
+            itemId: ITEM_ID_OLD
+        }),
+        JSON.stringify({}),
+        SYNC_INTENT_STATUS.pending,
+        'move:test',
+        NOW,
+        NOW
+    )
+}
+
+function readMoveIntentStatus() {
+    return getDatabase().prepare(`
+        SELECT status FROM ${TABLES.syncIntents} WHERE id = 'intent_move'
+    `).get().status
 }

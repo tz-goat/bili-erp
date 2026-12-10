@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-07
+> 最后更新：2026-12-10
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：6.5–6.6 改名写回与同步中心已完成；6.8 单条 move 写回（后端 + 工作区入口）已落地。** 下一步：测试夹真机 move、导入后复核 pending（设计 §9）、`remove` 等后续 op。
+**当前节点：6.8 move 与 6.9 导入/刷新后复核 pending 已落地。** 下一步：测试夹真机 move、`remove` 等后续 op、6.7 删表。
 
 ## 2. 前置：版本控制基线
 
@@ -124,6 +124,7 @@
 | 6.6 | 同步中心页（Dense table 单列表；`/sync`；冲突可 rebase） | 已定 | 完成 | 完成 |
 | 6.7 | 废弃 `item_sync_status`，`workspace-view.sync` 改为意图派生   | 已定 | 部分（读路径已切意图派生；表未删） | —      |
 | 6.8 | 单条 `move`：`POST /sync-intents`（`opType=move`）+ 执行器 + 工作区「移动并同步」 | 已定 | 完成 | 完成 |
+| 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`） | 已定 | 完成 | —      |
 
 ## 7. 口径说明
 
