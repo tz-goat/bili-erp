@@ -94,7 +94,7 @@
 两条规则：
 
 - **重复提交**：同一幂等键已有 `pending/running` 意图时，返回既有意图，不新建。
-- **源前提 vs 目标态**：`move` 执行时**先直接 POST** `resource/move`；仅当返回 `11010` 或网络重试前，再翻页查该 avid 是否在源夹 / 目标夹——不在源且在目标 → `already_at_target`；两边都没有 → `conflict`；仍在源 → 可继续写或落 `failed`。`remove`/`add`/`delete_folder` 的「目标态已达成」判成功（`resolution = already_at_target`）。
+- **源前提 vs 目标态**：`move` 每次 POST 前**先翻页查源夹**是否仍含该 avid；仍在源夹 → 再调 `resource/move`；不在源夹才查目标夹——只在目标 → `already_at_target`（不 POST）；两边都没有 → `conflict`（不 POST、不改本地归属）。`11010` 与网络重试后会再探测，覆盖探测与 POST 之间的窗口。实测：源夹已无该视频时 `resource/move` 仍可能返回 `code=0`，因此不能 POST 后再信返回值。`remove`/`add`/`delete_folder` 的「目标态已达成」判成功（`resolution = already_at_target`）。
 
 `create_folder` 暂不纳入（见第 12 节）。若将来纳入，因 B 站新建收藏夹**不幂等**（重试会建重复夹），必须额外维护「本地夹 ↔ 远端 `media_id`」映射与客户端稳定去重键。
 
@@ -167,7 +167,7 @@ B 站**没有任何版本令牌**（无 `etag` / `version` / `update_time`，`mt
 
 > **意图创建时捕获基线快照（baseline），执行前重读外部当前状态做集合比对。**
 
-`move` 因翻页成本高，改为先直接 POST（见 §4.2）；仅 `11010` 或网络重试前才做归属探测，其余 op 仍按执行前比对。
+`move` 每次 POST 前先查源夹（见 §4.2）；不在源夹才查目标夹。`11010` 与网络重试后再探测。其余 op 仍按执行前比对。
 
 比对规则见 4.2 的「冲突判定键」。不一致 → 标 `conflict` 停手。
 

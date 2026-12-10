@@ -398,7 +398,7 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         assert.equal(second.intentId, first.intentId)
     })
 
-    test('move 成功：写 B 站并更新本地归属', async () => {
+    test('move 成功：先确认仍在源夹，再写 B 站并更新本地归属', async () => {
         seedMoveFixture()
         createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
         let moveCalls = 0
@@ -407,9 +407,9 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
             moveResource: async () => {
                 moveCalls += 1
             },
-            folderContainsAvid: async () => {
+            folderContainsAvid: async (mediaId, avid) => {
                 probeCalls += 1
-                return false
+                return avid === AVID && mediaId === SOURCE_FOLDER_ID
             }
         })
 
@@ -417,37 +417,42 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
 
         assert.equal(summary.succeeded, 1)
         assert.equal(moveCalls, 1)
-        assert.equal(probeCalls, 0, '成功路径不预读归属')
+        assert.equal(probeCalls, 1, '仍在源夹时只探测源夹')
         assert.equal(readIntent().resolution, 'applied')
         assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
         assert.equal(isActiveMembership(TARGET_FOLDER_ID, ITEM_ID), 1)
     })
 
-    test('11010 且已在目标夹：already_at_target，不再 POST', async () => {
+    test('执行前探测已在目标夹：already_at_target，不 POST', async () => {
         seedMoveFixture()
         createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
         let moveCalls = 0
         const writer = makeWriter({
             moveResource: async () => {
                 moveCalls += 1
-                throw new BiliWriteError('content missing', { code: 11010 })
             },
-            folderContainsAvid: async (_mediaId, avid) => avid === AVID && _mediaId === TARGET_SOURCE_FOLDER_ID
+            folderContainsAvid: async (mediaId, avid) => {
+                if (mediaId === SOURCE_FOLDER_ID) {
+                    return false
+                }
+                return avid === AVID && mediaId === TARGET_SOURCE_FOLDER_ID
+            }
         })
 
         await runPendingSyncIntents({ writer, sleepFn: noSleep })
 
-        assert.equal(moveCalls, 1)
+        assert.equal(moveCalls, 0)
         assert.equal(readIntent().status, 'succeeded')
         assert.equal(readIntent().resolution, 'already_at_target')
     })
 
-    test('11010 且两边都没有：conflict', async () => {
+    test('源夹与目标夹均无该视频：conflict，不 POST', async () => {
         seedMoveFixture()
         createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
         const writer = makeWriter({
             moveResource: async () => {
-                throw new BiliWriteError('content missing', { code: 11010 })
+                moveCalls += 1
             },
             folderContainsAvid: async () => false
         })
@@ -455,24 +460,50 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
 
         assert.equal(summary.conflict, 1)
+        assert.equal(moveCalls, 0)
         assert.equal(readIntent().status, 'conflict')
         assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 1, '冲突不改本地')
+    })
+
+    test('11010 后再探测两边都没有：conflict', async () => {
+        seedMoveFixture()
+        createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let moveCalls = 0
+        const writer = makeWriter({
+            moveResource: async () => {
+                moveCalls += 1
+                throw new BiliWriteError('content missing', { code: 11010 })
+            },
+            folderContainsAvid: async (mediaId, avid) => {
+                if (moveCalls === 0 && mediaId === SOURCE_FOLDER_ID) {
+                    return avid === AVID
+                }
+                return false
+            }
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.conflict, 1)
+        assert.equal(moveCalls, 1)
+        assert.equal(readIntent().status, 'conflict')
     })
 
     test('网络失败后重试前先查：已在目标夹则不再 POST', async () => {
         seedMoveFixture()
         createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
         let moveCalls = 0
-        let probeAfterFail = false
+        let probeRounds = 0
         const writer = makeWriter({
             moveResource: async () => {
                 moveCalls += 1
-                if (moveCalls === 1) {
-                    throw new Error('fetch failed')
-                }
+                throw new Error('fetch failed')
             },
             folderContainsAvid: async (mediaId, avid) => {
-                probeAfterFail = true
+                probeRounds += 1
+                if (mediaId === SOURCE_FOLDER_ID) {
+                    return probeRounds === 1
+                }
                 return avid === AVID && mediaId === TARGET_SOURCE_FOLDER_ID
             }
         })
@@ -480,8 +511,7 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
 
         assert.equal(summary.succeeded, 1)
-        assert.equal(moveCalls, 1, '重试前查到已在目标夹，不再第二次 POST')
-        assert.equal(probeAfterFail, true)
+        assert.equal(moveCalls, 1, '仅第一次 POST 失败，重试前探测到已在目标夹')
         assert.equal(readIntent().resolution, 'already_at_target')
     })
 
@@ -491,7 +521,8 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         const writer = makeWriter({
             moveResource: async () => {
                 throw new BiliAuthRequiredError()
-            }
+            },
+            folderContainsAvid: async (mediaId, avid) => avid === AVID && mediaId === SOURCE_FOLDER_ID
         })
 
         const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
@@ -504,11 +535,16 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
     test('11010 后探测抛鉴权：failed 非 conflict', async () => {
         seedMoveFixture()
         createMoveIntent({ folderId: FOLDER_ID, targetFolderId: TARGET_FOLDER_ID, itemId: ITEM_ID })
+        let posted = false
         const writer = makeWriter({
             moveResource: async () => {
+                posted = true
                 throw new BiliWriteError('content missing', { code: 11010 })
             },
-            folderContainsAvid: async () => {
+            folderContainsAvid: async (mediaId, avid) => {
+                if (!posted && mediaId === SOURCE_FOLDER_ID) {
+                    return true
+                }
                 throw new BiliAuthRequiredError()
             }
         })
@@ -532,6 +568,9 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
             },
             folderContainsAvid: async (mediaId, avid) => {
                 probeCalls += 1
+                if (mediaId === SOURCE_FOLDER_ID) {
+                    return probeCalls === 1
+                }
                 return avid === AVID && mediaId === TARGET_SOURCE_FOLDER_ID
             }
         })
@@ -539,15 +578,15 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         const first = await runPendingSyncIntents({ writer, sleepFn: noSleep })
         assert.equal(first.failed, 1)
         assert.equal(moveCalls, 1)
-        assert.equal(probeCalls, 0)
+        assert.equal(probeCalls, 1)
 
         const intentId = readIntent().id
         retrySyncIntent(intentId)
 
         const second = await runPendingSyncIntents({ writer, sleepFn: noSleep })
         assert.equal(second.succeeded, 1)
-        assert.equal(moveCalls, 1, '重试应先探测，已在目标夹则不再 POST')
-        assert.equal(probeCalls, 2)
+        assert.equal(moveCalls, 1, '重试探测到已在目标夹则不再 POST')
+        assert.equal(probeCalls, 3)
         assert.equal(readIntent().resolution, 'already_at_target')
     })
 })

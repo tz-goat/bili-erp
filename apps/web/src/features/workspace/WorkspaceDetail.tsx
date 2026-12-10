@@ -408,6 +408,13 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         setMoving(true)
         setBusyItemId(moveItem.id)
         try {
+            // 移动前先同步刷新，确保源夹有最新归属，避免移动到无效夹或者视频已不在源夹
+            const refreshResult = await refreshFolder(container.id)
+            if (refreshResult.outcome === 'failed') {
+                message.error(refreshResult.errorMessage ?? '刷新失败，无法移动')
+                return
+            }
+
             await createMoveIntent({
                 folderId: container.id,
                 targetFolderId,
@@ -421,7 +428,18 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 }
             })
             reload()
+            onSidebarReload()
         } catch (err) {
+            if (err instanceof ApiError && err.payload && typeof err.payload === 'object') {
+                const payload = err.payload as { error?: string }
+                if (payload.error === 'item_not_in_source') {
+                    message.warning('视频已不在当前收藏夹')
+                    setMoveItem(null)
+                    reload()
+                    onSidebarReload()
+                    return
+                }
+            }
             message.error(err instanceof Error ? err.message : '入队失败')
         } finally {
             setMoving(false)
