@@ -133,3 +133,19 @@ export function parseMoveInput(input = {}) {
 
     return { value: { folderId, targetFolderId, itemId } }
 }
+
+/** remove 入队：源夹 folderId、收藏项 itemId。 */
+export function parseRemoveInput(input = {}) {
+    const folderId = typeof input.folderId === 'string' ? input.folderId.trim() : ''
+    const itemId = typeof input.itemId === 'string' ? input.itemId.trim() : ''
+
+    if (!itemId) {
+        return { error: SYNC_ITEM_REQUIRED }
+    }
+
+    if (!folderId) {
+        return { error: SYNC_FOLDER_NOT_FOUND }
+    }
+
+    return { value: { folderId, itemId } }
+}

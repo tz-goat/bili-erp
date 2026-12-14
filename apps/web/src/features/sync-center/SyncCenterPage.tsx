@@ -117,6 +117,10 @@ export function SyncCenterPage() {
                     return '移动'
                 }
 
+                if (opType === 'remove') {
+                    return '移出'
+                }
+
                 return opType
             }
         },
@@ -138,6 +142,16 @@ export function SyncCenterPage() {
                             <Typography.Text>{row.itemTitle ?? row.itemId ?? '—'}</Typography.Text>
                             <Typography.Text type="secondary"> · </Typography.Text>
                             {folderLine}
+                        </span>
+                    )
+                }
+
+                if (row.opType === 'remove') {
+                    return (
+                        <span>
+                            <Typography.Text>{row.itemTitle ?? row.itemId ?? '—'}</Typography.Text>
+                            <Typography.Text type="secondary"> · </Typography.Text>
+                            <Typography.Text>{row.folderTitle ?? row.folderId ?? '—'}</Typography.Text>
                         </span>
                     )
                 }
@@ -214,7 +228,12 @@ export function SyncCenterPage() {
                                 查看历史、处理失败/冲突；「执行待同步」作兜底。
                             </Typography.Text>
                         </div>
-                        <Button type="primary" loading={running} disabled={pendingCount === 0} onClick={() => void handleRun()}>
+                        <Button
+                            type="primary"
+                            loading={running}
+                            disabled={pendingCount === 0}
+                            onClick={() => void handleRun()}
+                        >
                             执行待同步{pendingCount > 0 ? `（${pendingCount}）` : ''}
                         </Button>
                     </div>

@@ -10,6 +10,7 @@ import { waitForGlobalRequestSlot } from './request-pacing.js'
 
 const FOLDER_EDIT_URL = 'https://api.bilibili.com/x/v3/fav/folder/edit'
 const RESOURCE_MOVE_URL = 'https://api.bilibili.com/x/v3/fav/resource/move'
+const RESOURCE_BATCH_DEL_URL = 'https://api.bilibili.com/x/v3/fav/resource/batch-del'
 
 const BILI_CONTENT_MISSING_CODE = 11010
 
@@ -58,6 +59,17 @@ export async function moveResource({ srcMediaId, tarMediaId, mid, avid }) {
         platform: 'web'
     })
     return postBiliWriteForm(RESOURCE_MOVE_URL, form)
+}
+
+/** 从单个收藏夹移除一条视频；resources 用 avid + 类型 2。 */
+export async function removeResource({ mediaId, avid }) {
+    const form = new URLSearchParams({
+        media_id: String(mediaId),
+        resources: `${String(avid)}:2`,
+        csrf: requireCsrf(),
+        platform: 'web'
+    })
+    return postBiliWriteForm(RESOURCE_BATCH_DEL_URL, form)
 }
 
 async function postBiliWriteForm(url, form) {

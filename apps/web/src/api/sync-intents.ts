@@ -1,14 +1,8 @@
 import { request } from './client'
 
-export type SyncIntentStatus =
-    | 'pending'
-    | 'running'
-    | 'conflict'
-    | 'failed'
-    | 'succeeded'
-    | 'cancelled'
+export type SyncIntentStatus = 'pending' | 'running' | 'conflict' | 'failed' | 'succeeded' | 'cancelled'
 
-export type SyncIntentOpType = 'rename_folder' | 'move'
+export type SyncIntentOpType = 'rename_folder' | 'move' | 'remove'
 
 export type SyncIntentItem = {
     id: string
@@ -50,14 +44,17 @@ export function createRenameFolderIntent(body: { folderId: string; title: string
     })
 }
 
-export function createMoveIntent(body: {
-    folderId: string
-    targetFolderId: string
-    itemId: string
-}) {
+export function createMoveIntent(body: { folderId: string; targetFolderId: string; itemId: string }) {
     return request<{ created: boolean; intentId: string }>('/api/sync-intents', {
         method: 'POST',
         body: JSON.stringify({ ...body, opType: 'move' })
+    })
+}
+
+export function createRemoveIntent(body: { folderId: string; itemId: string }) {
+    return request<{ created: boolean; intentId: string }>('/api/sync-intents', {
+        method: 'POST',
+        body: JSON.stringify({ ...body, opType: 'remove' })
     })
 }
 

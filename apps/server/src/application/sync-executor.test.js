@@ -9,7 +9,9 @@ import { getDatabase } from '../adapters/db/sqlite.js'
 import {
     cancelSyncIntent,
     createMoveIntent,
+    createRemoveIntent,
     createRenameFolderIntent,
+    MOVE_BOTH_MISSING_MESSAGE,
     createSyncIntent,
     listSyncIntents,
     rebaseConflictRenameIntent,
@@ -37,11 +39,12 @@ const noSleep = () => {
 noSleep.calls = 0
 
 /** 最小写入桩：info 决定读到的远端状态，editFolder 决定写入结果。 */
-function makeWriter({ info, editFolder, moveResource, folderContainsAvid }) {
+function makeWriter({ info, editFolder, moveResource, removeResource, folderContainsAvid }) {
     return {
         fetchFolderInfo: async () => (typeof info === 'function' ? info() : info),
         editFolder: editFolder ?? (async () => ({})),
         moveResource: moveResource ?? (async () => ({})),
+        removeResource: removeResource ?? (async () => ({})),
         folderContainsAvid: folderContainsAvid ?? (async () => false)
     }
 }
@@ -460,9 +463,11 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
 
         assert.equal(summary.conflict, 1)
+        assert.equal(summary.stopReason, 'move_precondition_failed')
         assert.equal(moveCalls, 0)
         assert.equal(readIntent().status, 'conflict')
         assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 1, '冲突不改本地')
+        assert.equal(readLastErrorMessage(), MOVE_BOTH_MISSING_MESSAGE)
     })
 
     test('11010 后再探测两边都没有：conflict', async () => {
@@ -591,6 +596,99 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
     })
 })
 
+describe('createRemoveIntent / runPendingSyncIntents remove', () => {
+    test('同一视频重复提交时复用已有 pending 意图', () => {
+        seedMoveFixture()
+        const first = createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+        const second = createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+
+        assert.equal(first.created, true)
+        assert.equal(second.created, false)
+        assert.equal(second.intentId, first.intentId)
+    })
+
+    test('本地已不在源夹时拒绝入队', () => {
+        const result = createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+        assert.equal(result.error, 'item_not_in_source')
+    })
+
+    test('仍在源夹：POST 后关掉本地归属', async () => {
+        seedMoveFixture()
+        createSyncIntent({ opType: 'remove', folderId: FOLDER_ID, itemId: ITEM_ID })
+        let removeCalls = 0
+        const writer = makeWriter({
+            removeResource: async () => {
+                removeCalls += 1
+            },
+            folderContainsAvid: async (mediaId, avid) => avid === AVID && mediaId === SOURCE_FOLDER_ID
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.succeeded, 1)
+        assert.equal(removeCalls, 1)
+        assert.equal(readIntent().resolution, 'applied')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
+    })
+
+    test('探测时源夹已无该视频：不 POST，仍关掉本地归属', async () => {
+        seedMoveFixture()
+        createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+        let removeCalls = 0
+        const writer = makeWriter({
+            removeResource: async () => {
+                removeCalls += 1
+            },
+            folderContainsAvid: async () => false
+        })
+
+        await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(removeCalls, 0)
+        assert.equal(readIntent().status, 'succeeded')
+        assert.equal(readIntent().resolution, 'already_at_target')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
+    })
+
+    test('11010 当作已经不在：不翻夹，关掉本地归属', async () => {
+        seedMoveFixture()
+        createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+        let probeCalls = 0
+        const writer = makeWriter({
+            removeResource: async () => {
+                throw new BiliWriteError('missing', { code: 11010 })
+            },
+            folderContainsAvid: async () => {
+                probeCalls += 1
+                return true
+            }
+        })
+
+        await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(probeCalls, 1)
+        assert.equal(readIntent().resolution, 'already_at_target')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
+    })
+
+    test('其它业务错误：失败且保留本地归属', async () => {
+        seedMoveFixture()
+        createRemoveIntent({ folderId: FOLDER_ID, itemId: ITEM_ID })
+        const writer = makeWriter({
+            removeResource: async () => {
+                throw new BiliWriteError('bad', { code: -400 })
+            },
+            folderContainsAvid: async () => true
+        })
+
+        const summary = await runPendingSyncIntents({ writer, sleepFn: noSleep })
+
+        assert.equal(summary.failed, 1)
+        assert.equal(readIntent().status, 'failed')
+        assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 1)
+    })
+})
+
 describe('createSyncIntent', () => {
     test('未知 opType 拒绝入队', () => {
         const result = createSyncIntent({
@@ -605,6 +703,15 @@ describe('createSyncIntent', () => {
 
 function readIntent() {
     return getDatabase().prepare(`SELECT * FROM ${TABLES.syncIntents} LIMIT 1`).get()
+}
+
+function readLastErrorMessage() {
+    return getDatabase().prepare(`
+        SELECT error_message FROM ${TABLES.syncAttempts}
+        WHERE error_message IS NOT NULL
+        ORDER BY attempt_no DESC
+        LIMIT 1
+    `).get().error_message
 }
 
 function readFolderTitle() {

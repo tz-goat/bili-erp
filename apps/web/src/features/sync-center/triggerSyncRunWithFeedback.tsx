@@ -14,13 +14,19 @@ type TriggerOptions = {
  * 产品路径共用：入队后立刻跑整队 FIFO，并用页内反馈报结果。
  * API 仍是「创建只入队」；自动 run 只发生在调用本函数的 UI 路径。
  */
-export async function triggerSyncRunWithFeedback(
-    options: TriggerOptions = {}
-): Promise<SyncRunFeedbackKind> {
+export async function triggerSyncRunWithFeedback(options: TriggerOptions = {}): Promise<SyncRunFeedbackKind> {
     try {
         const result = await runPendingSyncIntents()
 
         if (result.stopped) {
+            if (result.conflict > 0 && result.stopReason === 'move_precondition_failed') {
+                notifyGoSyncCenter({
+                    title: '同步冲突',
+                    description: '源夹和目标夹都没有该视频，请刷新当前收藏夹。'
+                })
+                return 'stopped'
+            }
+
             const failedOrConflict = result.failed > 0 || result.conflict > 0
             if (failedOrConflict) {
                 notifyGoSyncCenter({
@@ -32,8 +38,7 @@ export async function triggerSyncRunWithFeedback(
                 })
             } else {
                 message.warning(
-                    `同步中止：成功 ${result.succeeded}` +
-                        (result.stopReason ? `（${result.stopReason}）` : '')
+                    `同步中止：成功 ${result.succeeded}` + (result.stopReason ? `（${result.stopReason}）` : '')
                 )
             }
             return 'stopped'
