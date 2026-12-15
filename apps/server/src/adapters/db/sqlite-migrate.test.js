@@ -36,3 +36,26 @@ test('旧版 import_runs（无 target_folder_id）升级时补列且不报错', 
     assert.ok(columns.includes('target_folder_id'), '升级后应存在 target_folder_id 列')
     closeDatabase()
 })
+
+/**
+ * 旧库若仍有 item_sync_status，迁移必须删掉；同步状态已改由 sync_intents 派生。
+ */
+test('旧库带 item_sync_status 时迁移会 DROP', () => {
+    resetDatabaseForTest(':memory:')
+    getDatabase().exec(`
+        CREATE TABLE item_sync_status (
+            item_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL CHECK (status IN ('not_synced', 'synced', 'sync_failed')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    `)
+
+    assert.doesNotThrow(() => migrateDatabase())
+
+    const tables = getDatabase()
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'item_sync_status'`)
+        .all()
+    assert.equal(tables.length, 0, '迁移后不应再有 item_sync_status')
+    closeDatabase()
+})

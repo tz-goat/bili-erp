@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-14
+> 最后更新：2026-12-15
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：6.8 move、6.9 复核 pending、6.10 单条 remove 已落地。** move 入队不再整夹刷新。下一步：测试夹真机 move / remove、6.7 删表。
+**当前节点：6.7 已删 `item_sync_status`；6.8–6.10 已落地。** 下一步：测试夹真机 move / remove；确认→入队 move 闭环。
 
 ## 2. 前置：版本控制基线
 
@@ -45,7 +45,7 @@
 | 1.1 | 目录分层与依赖方向（adapters / application / domain / http / routes）                                                                                                                          | —    | 完成   |
 | 1.2 | SQLite 连接、建表、事务封装                                                                                                                                                                    | —    | 完成   |
 | 1.3 | 来源数据 schema（`source_folders` / `source_items` / `source_folder_items` / `import_runs` / `source_watch_later_items`）                                                                      | —    | 完成   |
-| 1.4 | 本地增强表 schema（`key_folders` / `folder_profiles` / `item_decisions` / `item_suggestions` / `item_sync_status` / `watch_later_state`）；`item_sync_status` 待废弃，改由 `sync_intents` 派生 | —    | 完成   |
+| 1.4 | 本地增强表 schema（`key_folders` / `folder_profiles` / `item_decisions` / `item_suggestions` / `watch_later_state`）；`item_sync_status` 已删，同步状态由 `sync_intents` 派生 | —    | 完成   |
 | 1.5 | 环境变量与 B 站请求适配（含 `SESSDATA` 注入）                                                                                                                                                  | —    | 完成   |
 | 1.6 | `domain/` 8 个契约文件填入真实业务逻辑                                                                                                                                                         | 已定 | 未开始 |
 
@@ -122,7 +122,7 @@
 | 6.4 | 只读叠加：列表按 `source` 事实渲染 + 意图标记                 | 已定 | 完成 | 完成 |
 | 6.5 | 写回执行器：单串行、FIFO、显式触发、保守重试（首个 op：`rename_folder`；后端 mock 测试通过；测试收藏夹真机改名 + 改回已验证） | 已定 | 完成 | —      |
 | 6.6 | 同步中心页（Dense table 单列表；`/sync`；冲突可 rebase） | 已定 | 完成 | 完成 |
-| 6.7 | 废弃 `item_sync_status`，`workspace-view.sync` 改为意图派生   | 已定 | 部分（读路径已切意图派生；表未删） | —      |
+| 6.7 | 废弃 `item_sync_status`，`workspace-view.sync` 改为意图派生；迁移 `DROP TABLE` | 已定 | 完成 | —      |
 | 6.8 | 单条 `move`：`POST /sync-intents`（`opType=move`）+ 执行器 + 工作区「移动并同步」 | 已定 | 完成 | 完成 |
 | 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`；remove 不转 conflict） | 已定 | 完成 | —      |
 | 6.10 | 单条 `remove`：`POST /sync-intents`（`opType=remove`）+ 执行器 + 工作区「移出并同步」 | 已定 | 完成 | 完成 |

@@ -35,9 +35,10 @@ const KEY_FOLDER_TABLES = [
  * 仍按 FK 依赖倒排；表结构不删，下次 migrate 不用重建。
  */
 const ALL_TABLES = [
+    'sync_attempts',
+    'sync_intents',
     'item_suggestions',
     'item_decisions',
-    'item_sync_status',
     'watch_later_state',
     'folder_profiles',
     'key_folders',

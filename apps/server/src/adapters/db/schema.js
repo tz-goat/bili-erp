@@ -17,7 +17,6 @@ export const TABLES = {
     folderProfiles: 'folder_profiles',
     itemSuggestions: 'item_suggestions',
     itemDecisions: 'item_decisions',
-    itemSyncStatus: 'item_sync_status',
     watchLaterState: 'watch_later_state',
     syncIntents: 'sync_intents',
     syncAttempts: 'sync_attempts'
@@ -29,7 +28,6 @@ export const TABLES = {
 export const ENUMS = {
     importStatus: ['running', 'completed', 'failed'],
     suggestionDecisionStatus: ['pending', 'confirmed'],
-    syncStatus: ['not_synced', 'synced', 'sync_failed'],
     syncIntentStatus: ['pending', 'running', 'succeeded', 'failed', 'conflict', 'cancelled'],
     syncIntentOpType: ['rename_folder', 'delete_folder', 'move', 'copy', 'add', 'remove'],
     syncIntentResolution: ['applied', 'already_at_target'],
@@ -226,23 +224,6 @@ export const SCHEMA = {
         },
         indexes: [
             'CREATE INDEX IF NOT EXISTS idx_item_decisions_status ON item_decisions(status)'
-        ]
-    },
-
-    [TABLES.itemSyncStatus]: {
-        purpose: '为二期写回平台预留同步状态',
-        columns: {
-            item_id: 'TEXT PRIMARY KEY REFERENCES source_items(id)',
-            status: "TEXT NOT NULL CHECK (status IN ('not_synced', 'synced', 'sync_failed'))",
-            target_folder_id: 'TEXT REFERENCES source_folders(id)',
-            last_attempted_at: 'TEXT',
-            last_synced_at: 'TEXT',
-            error_message: 'TEXT',
-            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
-            updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
-        },
-        indexes: [
-            'CREATE INDEX IF NOT EXISTS idx_item_sync_status_status ON item_sync_status(status)'
         ]
     },
 
