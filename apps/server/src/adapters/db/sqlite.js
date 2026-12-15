@@ -88,6 +88,7 @@ export function migrateDatabase() {
         'CREATE INDEX IF NOT EXISTS idx_import_runs_target_folder ON import_runs(target_folder_id)'
     )
     dropRetiredColumns(database)
+    dropRetiredItemSyncStatus(database)
     retireDeferredItemDecisions(database)
 
     return database
@@ -117,6 +118,14 @@ function dropRetiredColumns(database) {
     if (columns.some((column) => column.name === 'keywords_json')) {
         database.exec(`ALTER TABLE ${TABLES.folderProfiles} DROP COLUMN keywords_json`)
     }
+}
+
+/**
+ * item_sync_status 已废弃：同步状态由 sync_intents 派生。
+ * CREATE TABLE IF NOT EXISTS 不会删旧表，这里显式 DROP。
+ */
+function dropRetiredItemSyncStatus(database) {
+    database.exec('DROP TABLE IF EXISTS item_sync_status')
 }
 
 /**
