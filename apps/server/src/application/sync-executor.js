@@ -10,6 +10,7 @@ import { TABLES } from '../adapters/db/schema.js'
 import { FOLDER_REFRESH_OUTCOME } from '../domain/folder-refresh.js'
 import {
     parseMoveInput,
+    parseRemoveInput,
     parseRenameFolderInput,
     resolveSyncIntentStatusFilter,
     SYNC_ERROR_CODE,
@@ -30,11 +31,15 @@ import { refreshSingleFolder } from './import-all.js'
 /** 网络抖动类错误的最大尝试次数；改名是 set 语义，重试安全。 */
 const MAX_NETWORK_ATTEMPTS = 3
 
+/** move 两边都没有时的用户可见文案；工作区通知与同步中心「原因」列共用这一句。 */
+export const MOVE_BOTH_MISSING_MESSAGE = '源夹和目标夹都没有该视频，请刷新当前收藏夹。'
+
 /** 读走只读适配器，写走写适配器；执行器只看这个接口。 */
 const defaultWriter = {
     fetchFolderInfo,
     editFolder: favWrite.editFolder,
     moveResource: favWrite.moveResource,
+    removeResource: favWrite.removeResource,
     folderContainsAvid
 }
 
@@ -216,6 +221,98 @@ export function createMoveIntent({ folderId, targetFolderId, itemId }) {
     return { created: true, intentId }
 }
 
+/**
+ * 创建一条 remove 意图，只入队，不执行。
+ * 幂等键 (remove, 源夹, 视频)。
+ */
+export function createRemoveIntent({ folderId, itemId }) {
+    migrateDatabase()
+
+    const parsed = parseRemoveInput({ folderId, itemId })
+    if (parsed.error) {
+        return { error: parsed.error }
+    }
+
+    const database = getDatabase()
+    const sourceFolder = database.prepare(`
+        SELECT id, source_folder_id, source_mid, title
+        FROM ${TABLES.sourceFolders}
+        WHERE id = $folderId
+    `).get({ folderId: parsed.value.folderId })
+
+    if (!sourceFolder) {
+        return { error: SYNC_FOLDER_NOT_FOUND }
+    }
+
+    const membership = database.prepare(`
+        SELECT 1 AS hit
+        FROM ${TABLES.sourceFolderItems}
+        WHERE folder_id = $folderId AND item_id = $itemId AND is_active = 1
+        LIMIT 1
+    `).get({ folderId: parsed.value.folderId, itemId: parsed.value.itemId })
+
+    if (!membership) {
+        return { error: SYNC_ITEM_NOT_IN_SOURCE }
+    }
+
+    const item = database.prepare(`
+        SELECT id, source_video_id, title
+        FROM ${TABLES.sourceItems}
+        WHERE id = $itemId
+    `).get({ itemId: parsed.value.itemId })
+
+    if (!item) {
+        return { error: SYNC_ITEM_NOT_IN_SOURCE }
+    }
+
+    const payload = {
+        folderId: parsed.value.folderId,
+        itemId: parsed.value.itemId,
+        srcMediaId: sourceFolder.source_folder_id,
+        mid: sourceFolder.source_mid,
+        avid: item.source_video_id
+    }
+
+    const idempotencyKey = `${SYNC_INTENT_OP_TYPE.remove}:${parsed.value.folderId}:${parsed.value.itemId}`
+    const existing = database.prepare(`
+        SELECT id, status
+        FROM ${TABLES.syncIntents}
+        WHERE idempotency_key = $idempotencyKey
+          AND status IN ('pending', 'running')
+        LIMIT 1
+    `).get({ idempotencyKey })
+
+    if (existing) {
+        return { created: false, intentId: existing.id }
+    }
+
+    const now = nowIsoString()
+    const intentId = `intent_${crypto.randomUUID()}`
+
+    database.prepare(`
+        INSERT INTO ${TABLES.syncIntents} (
+            id, op_type, payload_json, baseline_json, status, idempotency_key,
+            attempt_count, created_at, updated_at
+        ) VALUES (
+            $id, $opType, $payloadJson, $baselineJson, $status, $idempotencyKey,
+            0, $now, $now
+        )
+    `).run({
+        id: intentId,
+        opType: SYNC_INTENT_OP_TYPE.remove,
+        payloadJson: JSON.stringify(payload),
+        baselineJson: JSON.stringify({
+            sourceFolderTitle: sourceFolder.title,
+            itemTitle: item.title
+        }),
+        status: SYNC_INTENT_STATUS.pending,
+        idempotencyKey,
+        now
+    })
+
+    return { created: true, intentId }
+}
+
 /** Route 入队统一入口；缺省 opType 仍走 rename_folder，兼容现有前端。 */
 export function createSyncIntent(body = {}) {
     const opType = body.opType ?? SYNC_INTENT_OP_TYPE.renameFolder
@@ -224,6 +321,13 @@ export function createSyncIntent(body = {}) {
         return createMoveIntent({
             folderId: body.folderId,
             targetFolderId: body.targetFolderId,
+            itemId: body.itemId
+        })
+    }
+
+    if (opType === SYNC_INTENT_OP_TYPE.remove) {
+        return createRemoveIntent({
+            folderId: body.folderId,
             itemId: body.itemId
         })
     }
@@ -296,6 +400,10 @@ async function executeQueue({ writer, sleepFn }) {
 async function executeIntent({ intent, writer, sleepFn }) {
     if (intent.op_type === SYNC_INTENT_OP_TYPE.move) {
         return executeMoveIntent({ intent, writer, sleepFn })
+    }
+
+    if (intent.op_type === SYNC_INTENT_OP_TYPE.remove) {
+        return executeRemoveIntent({ intent, writer, sleepFn })
     }
 
     if (intent.op_type === SYNC_INTENT_OP_TYPE.renameFolder) {
@@ -426,6 +534,72 @@ async function executeMoveIntent({ intent, writer, sleepFn }) {
     }
 }
 
+async function executeRemoveIntent({ intent, writer, sleepFn }) {
+    const payload = JSON.parse(intent.payload_json)
+
+    markIntentRunning(intent.id)
+
+    for (let networkAttempt = 1; ; networkAttempt += 1) {
+        const attemptNo = bumpAttemptCount(intent.id)
+        const attemptId = startAttempt({ intentId: intent.id, attemptNo })
+
+        try {
+            const inSource = await writer.folderContainsAvid(payload.srcMediaId, payload.avid)
+
+            if (!inSource) {
+                return finishRemoveSucceeded({
+                    intentId: intent.id,
+                    attemptId,
+                    payload,
+                    resolution: 'already_at_target'
+                })
+            }
+
+            await writer.removeResource({
+                mediaId: payload.srcMediaId,
+                avid: payload.avid
+            })
+
+            return finishRemoveSucceeded({
+                intentId: intent.id,
+                attemptId,
+                payload,
+                resolution: 'applied'
+            })
+        } catch (error) {
+            if (isBiliContentMissingError(error)) {
+                return finishRemoveSucceeded({
+                    intentId: intent.id,
+                    attemptId,
+                    payload,
+                    resolution: 'already_at_target'
+                })
+            }
+
+            const errorCode = classifyError(error)
+            finishAttempt(attemptId, { status: 'failed', errorCode, errorMessage: error.message })
+
+            if (errorCode === SYNC_ERROR_CODE.network && networkAttempt < MAX_NETWORK_ATTEMPTS) {
+                await sleepFn(getRetryDelayMs(networkAttempt))
+                continue
+            }
+
+            finishIntent(intent.id, { status: SYNC_INTENT_STATUS.failed, resolution: null })
+            return { status: SYNC_INTENT_STATUS.failed, errorCode }
+        }
+    }
+}
+
+function finishRemoveSucceeded({ intentId, attemptId, payload, resolution }) {
+    finishAttempt(attemptId, { status: 'succeeded' })
+    applyRemoveSuccessToSource({ payload })
+    finishIntent(intentId, {
+        status: SYNC_INTENT_STATUS.succeeded,
+        resolution
+    })
+    return { status: SYNC_INTENT_STATUS.succeeded }
+}
+
 function finishMoveFromPrecondition({ intentId, attemptId, payload, precondition }) {
     if (precondition === 'already_at_target') {
         finishAttempt(attemptId, { status: 'succeeded' })
@@ -441,7 +615,7 @@ function finishMoveFromPrecondition({ intentId, attemptId, payload, precondition
         finishAttempt(attemptId, {
             status: 'conflict',
             errorCode: SYNC_ERROR_CODE.movePrecondition,
-            errorMessage: '源夹与目标夹均未含该视频，无法判定移动结果'
+            errorMessage: MOVE_BOTH_MISSING_MESSAGE
         })
         finishIntent(intentId, {
             status: SYNC_INTENT_STATUS.conflict,
@@ -546,6 +720,20 @@ function applyMoveSuccessToSource({ payload }) {
             targetFolderId: payload.targetFolderId,
             itemId: payload.itemId,
             now
+        })
+    })
+}
+
+function applyRemoveSuccessToSource({ payload }) {
+    withTransaction((database) => {
+        database.prepare(`
+            UPDATE ${TABLES.sourceFolderItems}
+            SET is_active = 0, updated_at = $now
+            WHERE folder_id = $folderId AND item_id = $itemId
+        `).run({
+            now: nowIsoString(),
+            folderId: payload.folderId,
+            itemId: payload.itemId
         })
     })
 }
@@ -743,9 +931,11 @@ function mapIntentDto(row) {
         baseline = {}
     }
 
-    const isMove = row.op_type === SYNC_INTENT_OP_TYPE.move
-    const baselineTitle = isMove ? (baseline.sourceFolderTitle ?? null) : (baseline.title ?? null)
-    const targetTitle = isMove ? (baseline.targetFolderTitle ?? null) : (payload.title ?? null)
+    const isItemOp = row.op_type === SYNC_INTENT_OP_TYPE.move || row.op_type === SYNC_INTENT_OP_TYPE.remove
+    const baselineTitle = isItemOp ? (baseline.sourceFolderTitle ?? null) : (baseline.title ?? null)
+    const targetTitle = row.op_type === SYNC_INTENT_OP_TYPE.move
+        ? (baseline.targetFolderTitle ?? null)
+        : (isItemOp ? null : (payload.title ?? null))
 
     return {
         id: row.id,
@@ -753,8 +943,8 @@ function mapIntentDto(row) {
         status: row.status,
         resolution: row.resolution,
         folderId: payload.folderId ?? null,
-        itemId: isMove ? (payload.itemId ?? null) : null,
-        itemTitle: isMove ? (baseline.itemTitle ?? null) : null,
+        itemId: isItemOp ? (payload.itemId ?? null) : null,
+        itemTitle: isItemOp ? (baseline.itemTitle ?? null) : null,
         folderTitle: baselineTitle ?? row.folder_title ?? null,
         currentFolderTitle: row.folder_title ?? null,
         targetTitle,

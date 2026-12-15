@@ -23,7 +23,7 @@ import type { CSSProperties } from 'react'
 import { refreshFolder } from '../../api/imports'
 import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
-import { createMoveIntent, createRenameFolderIntent } from '../../api/sync-intents'
+import { createMoveIntent, createRemoveIntent, createRenameFolderIntent } from '../../api/sync-intents'
 import { transferWatchLaterItem } from '../../api/watch-later'
 import { ApiError } from '../../api/client'
 import { triggerSyncRunWithFeedback } from '../sync-center/triggerSyncRunWithFeedback'
@@ -91,6 +91,7 @@ type ColumnActions = {
     onGenerate: (item: WorkspaceViewItem) => void
     onTransfer: (item: WorkspaceViewItem) => void
     onMove: (item: WorkspaceViewItem) => void
+    onRemove: (item: WorkspaceViewItem) => void
 }
 
 type ColumnMode = 'folderOrganize' | 'watchLater' | 'keyFolder'
@@ -258,7 +259,7 @@ function createColumns(
             title: '操作',
             key: 'actions',
             fixed: 'right',
-            width: 150,
+            width: 210,
             render: (_, item) => (
                 <Space size={4}>
                     <Button
@@ -268,6 +269,15 @@ function createColumns(
                         onClick={() => actions.onMove(item)}
                     >
                         移动
+                    </Button>
+                    <Button
+                        type="link"
+                        size="small"
+                        danger
+                        loading={actions.busyItemId === item.id}
+                        onClick={() => actions.onRemove(item)}
+                    >
+                        移出
                     </Button>
                     <Button
                         type="link"
@@ -312,6 +322,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [transferring, setTransferring] = useState(false)
     const [moveItem, setMoveItem] = useState<WorkspaceViewItem | null>(null)
     const [moving, setMoving] = useState(false)
+    const [removeItem, setRemoveItem] = useState<WorkspaceViewItem | null>(null)
+    const [removing, setRemoving] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
     const [renameOpen, setRenameOpen] = useState(false)
     const [renameTitle, setRenameTitle] = useState('')
@@ -408,13 +420,6 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         setMoving(true)
         setBusyItemId(moveItem.id)
         try {
-            // 移动前先同步刷新，确保源夹有最新归属，避免移动到无效夹或者视频已不在源夹
-            const refreshResult = await refreshFolder(container.id)
-            if (refreshResult.outcome === 'failed') {
-                message.error(refreshResult.errorMessage ?? '刷新失败，无法移动')
-                return
-            }
-
             await createMoveIntent({
                 folderId: container.id,
                 targetFolderId,
@@ -443,6 +448,46 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             message.error(err instanceof Error ? err.message : '入队失败')
         } finally {
             setMoving(false)
+            setBusyItemId(null)
+        }
+    }
+
+    const handleRemoveConfirm = async () => {
+        if (!removeItem || container.type !== 'folder') {
+            return
+        }
+
+        setRemoving(true)
+        setBusyItemId(removeItem.id)
+        try {
+            await createRemoveIntent({
+                folderId: container.id,
+                itemId: removeItem.id
+            })
+            // 入队成功即关弹窗；run 在弹窗外继续，避免 B 站慢请求卡住模态框
+            setRemoveItem(null)
+            setRemoving(false)
+            await triggerSyncRunWithFeedback({
+                onSucceeded: () => {
+                    onSidebarReload()
+                }
+            })
+            reload()
+            onSidebarReload()
+        } catch (err) {
+            if (err instanceof ApiError && err.payload && typeof err.payload === 'object') {
+                const payload = err.payload as { error?: string }
+                if (payload.error === 'item_not_in_source') {
+                    message.warning('视频已不在当前收藏夹')
+                    setRemoveItem(null)
+                    reload()
+                    onSidebarReload()
+                    return
+                }
+            }
+            message.error(err instanceof Error ? err.message : '入队失败')
+        } finally {
+            setRemoving(false)
             setBusyItemId(null)
         }
     }
@@ -631,7 +676,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                             <Typography.Text type="secondary">收藏项 {view.stats.totalItems}</Typography.Text>
                             <Typography.Text type="secondary">待确认 {view.stats.pendingDecisionCount}</Typography.Text>
                             <Typography.Text type="secondary">已确认 {view.stats.confirmedCount}</Typography.Text>
-                            <Typography.Text type="secondary">已生成建议 {view.stats.suggestionCoverageCount}</Typography.Text>
+                            <Typography.Text type="secondary">
+                                已生成建议 {view.stats.suggestionCoverageCount}
+                            </Typography.Text>
                         </>
                     )}
                 </Space>
@@ -653,22 +700,22 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                             </Tooltip>
                         )}
                         <Input.Search
-                        allowClear
-                        placeholder="搜索标题或 UP 主"
-                        style={{ width: 240 }}
-                        value={keywordInput}
-                        onChange={(event) => {
-                            const next = event.target.value
-                            setKeywordInput(next)
-                            if (next === '') {
-                                setKeyword('')
+                            allowClear
+                            placeholder="搜索标题或 UP 主"
+                            style={{ width: 240 }}
+                            value={keywordInput}
+                            onChange={(event) => {
+                                const next = event.target.value
+                                setKeywordInput(next)
+                                if (next === '') {
+                                    setKeyword('')
+                                    setPage(1)
+                                }
+                            }}
+                            onSearch={(value) => {
+                                setKeyword(value.trim())
                                 setPage(1)
-                            }
-                        }}
-                        onSearch={(value) => {
-                            setKeyword(value.trim())
-                            setPage(1)
-                        }}
+                            }}
                         />
                     </Space>
                 }
@@ -687,7 +734,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     busyItemId,
                                     onGenerate: handleGenerate,
                                     onTransfer: setTransferItem,
-                                    onMove: setMoveItem
+                                    onMove: setMoveItem,
+                                    onRemove: setRemoveItem
                                 },
                                 columnMode
                             )}
@@ -698,9 +746,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                             locale={{
                                 emptyText: (
                                     <Empty
-                                        description={
-                                            isWatchLater ? '稍后再看池暂无待处理项' : '当前收藏夹暂无收藏项'
-                                        }
+                                        description={isWatchLater ? '稍后再看池暂无待处理项' : '当前收藏夹暂无收藏项'}
                                     />
                                 )
                             }}
@@ -720,6 +766,21 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                     </>
                 )}
             </Card>
+
+            <Modal
+                title="移出收藏夹"
+                open={removeItem != null}
+                okText="移出并同步"
+                okButtonProps={{ danger: true }}
+                confirmLoading={removing}
+                onOk={() => void handleRemoveConfirm()}
+                onCancel={removing ? undefined : () => setRemoveItem(null)}
+                destroyOnHidden
+            >
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                    {`「${removeItem?.title ?? ''}」将写回 B 站并从当前收藏夹移出，不会放进别的夹。`}
+                </Typography.Paragraph>
+            </Modal>
 
             <Modal
                 title="改名收藏夹"

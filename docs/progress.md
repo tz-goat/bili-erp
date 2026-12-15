@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-10
+> 最后更新：2026-12-14
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：6.8 move 与 6.9 导入/刷新后复核 pending 已落地。** 下一步：测试夹真机 move、`remove` 等后续 op、6.7 删表。
+**当前节点：6.8 move、6.9 复核 pending、6.10 单条 remove 已落地。** move 入队不再整夹刷新。下一步：测试夹真机 move / remove、6.7 删表。
 
 ## 2. 前置：版本控制基线
 
@@ -124,7 +124,8 @@
 | 6.6 | 同步中心页（Dense table 单列表；`/sync`；冲突可 rebase） | 已定 | 完成 | 完成 |
 | 6.7 | 废弃 `item_sync_status`，`workspace-view.sync` 改为意图派生   | 已定 | 部分（读路径已切意图派生；表未删） | —      |
 | 6.8 | 单条 `move`：`POST /sync-intents`（`opType=move`）+ 执行器 + 工作区「移动并同步」 | 已定 | 完成 | 完成 |
-| 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`） | 已定 | 完成 | —      |
+| 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`；remove 不转 conflict） | 已定 | 完成 | —      |
+| 6.10 | 单条 `remove`：`POST /sync-intents`（`opType=remove`）+ 执行器 + 工作区「移出并同步」 | 已定 | 完成 | 完成 |
 
 ## 7. 口径说明
 
@@ -150,7 +151,8 @@
 - **初始化表单边界**：表单提交时仍走现有 `PUT /api/folder-profiles/:folderId`，结构化字段统一传空值，避免此刻推翻接口结构
 - **写回与同步口径**：B 站为主权来源；一切写回先落成 `sync_intents`，人工触发、单串行、保守冲突；`pending` 意图只做只读叠加，不写进 `source_*`；`item_sync_status` 废弃，同步状态由意图派生（见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)）
 - **move 执行前探测口径**：POST 前先查源夹是否仍含该视频；不在源夹才查目标夹。源夹与目标夹都没有时标 `conflict`、不 POST（避免 B 站对已删视频仍返回 `code=0` 时本地误标成功）。`11010` 与网络重试后再探测。
-- **工作区「移动并同步」口径**：选目标夹后先刷新当前源夹；刷新成功后若快照中已无该视频（`item_not_in_source`）则不入队并提示，列表随刷新重载；刷新失败不入队。
+- **工作区「移动并同步」口径**：入队前不刷新整夹，只查本地 `is_active`。两边都没有时 `conflict` 且不改归属；通知与同步中心原因列为「源夹和目标夹都没有该视频，请刷新当前收藏夹」。手动刷新按钮仍在。
+- **单条 remove 口径**：收藏夹行内「移出并同步」，稍后再看与多选不做。执行前只翻源夹；还在则 `batch-del`，`code=0` 或 `11010` 后关本地归属。源夹已无该视频当成功，同样关本地归属。失败去同步中心重试。导入/刷新不把 remove 转成 `conflict`。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。
 - **冲突恢复口径（保守策略）**：远端标题 ≠ 基线时 intent 置 `conflict` 并停手，不自动覆盖。恢复流程为：刷新单夹拉到远端标题 → 取消冲突 intent → 以新基线重建改名 intent → 执行。真机已在测试收藏夹上走通一遍。

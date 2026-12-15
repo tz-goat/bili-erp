@@ -59,7 +59,7 @@ GET /api/sync-intents?status=&limit=
 }
 ```
 
-`move` 行额外返回 `itemId` / `itemTitle`（来自 `baseline_json`，历史不可变）；列表「内容」列展示视频标题 + `源夹 → 目标夹`。
+`move` 与 `remove` 行额外返回 `itemId` / `itemTitle`（来自 `baseline_json`，历史不可变）。`move` 的「内容」列是视频标题 + `源夹 → 目标夹`。`remove` 是视频标题 + 源夹，没有目标夹。move 两边都没有时，`lastErrorMessage` 为「源夹和目标夹都没有该视频，请刷新当前收藏夹。」
 
 ### 2.2 尝试记录
 

@@ -142,6 +142,20 @@ describe('reconcilePendingIntents', () => {
         assert.equal(readIntentStatus(touchedId), SYNC_INTENT_STATUS.conflict)
         assert.equal(readIntentStatus(skippedId), SYNC_INTENT_STATUS.pending)
     })
+
+    test('remove：源夹已无该视频仍保持 pending，留给执行器当成功', () => {
+        insertFolder(FOLDER_ID, '源夹')
+        const intentId = insertPendingIntent({
+            opType: SYNC_INTENT_OP_TYPE.remove,
+            payload: { folderId: FOLDER_ID, itemId: ITEM_ID },
+            baseline: { sourceFolderTitle: '源夹', itemTitle: '视频' }
+        })
+
+        const result = reconcilePendingIntents({})
+
+        assert.equal(result.conflicted, 0)
+        assert.equal(readIntentStatus(intentId), SYNC_INTENT_STATUS.pending)
+    })
 })
 
 function seedMoveFolders() {
