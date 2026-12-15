@@ -31,7 +31,7 @@ export const ENUMS = {
     syncIntentStatus: ['pending', 'running', 'succeeded', 'failed', 'conflict', 'cancelled'],
     syncIntentOpType: ['rename_folder', 'delete_folder', 'move', 'copy', 'add', 'remove'],
     syncIntentResolution: ['applied', 'already_at_target'],
-    watchLaterStatus: ['pending', 'transferred', 'deferred'],
+    watchLaterStatus: ['pending', 'transferred', 'deferred', 'removed'],
     suggestionGeneratedBy: ['rules', 'hybrid', 'ai'],
     suggestionContextType: ['folder', 'watch_later']
 }
@@ -231,7 +231,7 @@ export const SCHEMA = {
         purpose: '记录稍后再看池的本地处理状态',
         columns: {
             item_id: 'TEXT PRIMARY KEY REFERENCES source_items(id)',
-            status: "TEXT NOT NULL CHECK (status IN ('pending', 'transferred', 'deferred'))",
+            status: "TEXT NOT NULL CHECK (status IN ('pending', 'transferred', 'deferred', 'removed'))",
             target_folder_id: 'TEXT REFERENCES source_folders(id)',
             processed_at: 'TEXT',
             created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",

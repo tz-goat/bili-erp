@@ -708,11 +708,12 @@ function applyMoveSuccessToSource({ payload }) {
 
         database.prepare(`
             INSERT INTO ${TABLES.sourceFolderItems} (
-                id, folder_id, item_id, is_active, created_at, updated_at
+                id, folder_id, item_id, source_fav_time, is_active, created_at, updated_at
             ) VALUES (
-                $id, $targetFolderId, $itemId, 1, $now, $now
+                $id, $targetFolderId, $itemId, $now, 1, $now, $now
             )
             ON CONFLICT(folder_id, item_id) DO UPDATE SET
+                source_fav_time = excluded.source_fav_time,
                 is_active = 1,
                 updated_at = excluded.updated_at
         `).run({

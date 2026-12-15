@@ -6,7 +6,8 @@
 export const WATCH_LATER_STATUS = {
     pending: 'pending',
     transferred: 'transferred',
-    deferred: 'deferred'
+    deferred: 'deferred',
+    removed: 'removed'
 }
 
 export const WATCH_LATER_ITEM_NOT_FOUND = 'item_not_in_watch_later'

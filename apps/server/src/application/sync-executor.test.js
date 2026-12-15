@@ -424,6 +424,7 @@ describe('createMoveIntent / runPendingSyncIntents move', () => {
         assert.equal(readIntent().resolution, 'applied')
         assert.equal(isActiveMembership(FOLDER_ID, ITEM_ID), 0)
         assert.equal(isActiveMembership(TARGET_FOLDER_ID, ITEM_ID), 1)
+        assert.ok(membershipFavTime(TARGET_FOLDER_ID, ITEM_ID), '目标夹应写入收藏时间以便默认排序可见')
     })
 
     test('执行前探测已在目标夹：already_at_target，不 POST', async () => {
@@ -731,4 +732,11 @@ function isActiveMembership(folderId, itemId) {
         SELECT is_active FROM ${TABLES.sourceFolderItems}
         WHERE folder_id = ? AND item_id = ?
     `).get(folderId, itemId).is_active
+}
+
+function membershipFavTime(folderId, itemId) {
+    return getDatabase().prepare(`
+        SELECT source_fav_time FROM ${TABLES.sourceFolderItems}
+        WHERE folder_id = ? AND item_id = ?
+    `).get(folderId, itemId).source_fav_time
 }

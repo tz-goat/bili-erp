@@ -90,6 +90,7 @@ export function migrateDatabase() {
     dropRetiredColumns(database)
     dropRetiredItemSyncStatus(database)
     retireDeferredItemDecisions(database)
+    upgradeWatchLaterStateForRemoved(database)
 
     return database
 }
@@ -170,6 +171,52 @@ function retireDeferredItemDecisions(database) {
         database.exec(`DROP TABLE ${TABLES.itemDecisions}`)
         database.exec(`ALTER TABLE ${TABLES.itemDecisions}_next RENAME TO ${TABLES.itemDecisions}`)
         database.exec(`CREATE INDEX IF NOT EXISTS idx_item_decisions_status ON ${TABLES.itemDecisions}(status)`)
+        database.exec('COMMIT')
+    } catch (error) {
+        database.exec('ROLLBACK')
+        throw error
+    } finally {
+        database.exec('PRAGMA foreign_keys = ON')
+    }
+}
+
+/**
+ * watch_later_state 的 CHECK 需包含 removed；SQLite 不能改 CHECK，只能换表。
+ */
+function upgradeWatchLaterStateForRemoved(database) {
+    const row = database.prepare(`
+        SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?
+    `).get(TABLES.watchLaterState)
+
+    if (!row?.sql || row.sql.includes("'removed'")) {
+        return
+    }
+
+    database.exec('PRAGMA foreign_keys = OFF')
+    database.exec('BEGIN')
+    try {
+        database.exec(`
+            CREATE TABLE ${TABLES.watchLaterState}_next (
+                item_id TEXT PRIMARY KEY REFERENCES source_items(id),
+                status TEXT NOT NULL CHECK (status IN ('pending', 'transferred', 'deferred', 'removed')),
+                target_folder_id TEXT REFERENCES source_folders(id),
+                processed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        `)
+        database.exec(`
+            INSERT INTO ${TABLES.watchLaterState}_next (
+                item_id, status, target_folder_id, processed_at, created_at, updated_at
+            )
+            SELECT item_id, status, target_folder_id, processed_at, created_at, updated_at
+            FROM ${TABLES.watchLaterState}
+        `)
+        database.exec(`DROP TABLE ${TABLES.watchLaterState}`)
+        database.exec(`ALTER TABLE ${TABLES.watchLaterState}_next RENAME TO ${TABLES.watchLaterState}`)
+        database.exec(
+            `CREATE INDEX IF NOT EXISTS idx_watch_later_state_status ON ${TABLES.watchLaterState}(status)`
+        )
         database.exec('COMMIT')
     } catch (error) {
         database.exec('ROLLBACK')

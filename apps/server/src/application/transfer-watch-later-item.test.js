@@ -4,7 +4,7 @@ import { after, beforeEach, describe, test } from 'node:test'
 import { bootstrapMemoryDatabase, teardownMemoryDatabase } from '../adapters/db/memory-test-db.js'
 import { TABLES } from '../adapters/db/schema.js'
 import { getDatabase } from '../adapters/db/sqlite.js'
-import { transferWatchLaterItem } from './transfer-watch-later-item.js'
+import { removeWatchLaterItem, transferWatchLaterItem } from './transfer-watch-later-item.js'
 
 beforeEach(() => {
     bootstrapMemoryDatabase()
@@ -46,6 +46,26 @@ describe('transferWatchLaterItem', () => {
         })
 
         assert.equal(result.error, 'item_not_in_watch_later')
+    })
+
+    test('remove 写入 removed，不改 source_*', async () => {
+        seedWatchLaterFixture(getDatabase())
+
+        const result = await removeWatchLaterItem({ itemId: 'item_1' })
+
+        assert.equal(result.error, undefined)
+        assert.equal(result.watchLater.status, 'removed')
+        assert.equal(result.watchLater.targetFolderId, null)
+
+        const row = getDatabase().prepare(`
+            SELECT status FROM ${TABLES.watchLaterState} WHERE item_id = ?
+        `).get('item_1')
+        assert.equal(row.status, 'removed')
+
+        const stillActive = getDatabase().prepare(`
+            SELECT is_active FROM ${TABLES.sourceWatchLaterItems} WHERE item_id = ?
+        `).get('item_1').is_active
+        assert.equal(stillActive, 1)
     })
 
     test('目标收藏夹不存在时返回 invalid_target_folder', async () => {
