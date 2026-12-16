@@ -4,6 +4,7 @@ import { DEFAULT_BILI_MID, SCHEDULED_IMPORT_AT } from '../config/env.js'
 import { IMPORT_STATUS } from '../domain/import.js'
 import {
     computeNextScheduledImportAt,
+    formatInstantInTimeZone,
     parseScheduledImportAt,
     resolveScheduleTimeZone
 } from '../domain/import-schedule.js'
@@ -45,11 +46,15 @@ export function getImportSchedule({ mid = DEFAULT_BILI_MID, now = new Date() } =
           }
         : null
 
+    const nextInstant = computeNextScheduledImportAt({ at, timeZone, now })
+    // 用调度时区格式化墙钟；不用 formatDateTime，否则会跟进程 TZ（CI 常是 UTC）跑版
+    const nextAt = formatInstantInTimeZone(nextInstant, timeZone)
+
     return {
         at,
         timeZone,
         running,
         last,
-        nextAt: formatDateTime(computeNextScheduledImportAt({ at, timeZone, now }))
+        nextAt
     }
 }

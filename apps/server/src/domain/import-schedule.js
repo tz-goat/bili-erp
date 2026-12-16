@@ -105,3 +105,19 @@ export function computeNextScheduledImportAt({ at, timeZone, now = new Date() })
 
     return new Date(instant).toISOString()
 }
+
+/** 按调度时区格式化成 API 展示串（与 formatDateTime 形态一致，不依赖进程 TZ）。 */
+export function formatInstantInTimeZone(isoString, timeZone) {
+    if (!isoString) {
+        return null
+    }
+
+    const date = new Date(isoString)
+    if (Number.isNaN(date.getTime())) {
+        return null
+    }
+
+    const parts = getDatePartsInTimeZone(date, timeZone)
+    const pad = (value) => String(value).padStart(2, '0')
+    return `${parts.year}-${pad(parts.month)}-${pad(parts.day)} ${pad(parts.hour)}:${pad(parts.minute)}:00`
+}
