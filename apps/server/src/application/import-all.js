@@ -22,6 +22,7 @@ import {
     IMPORT_STATUS,
     SUPPORTED_IMPORT_SCOPES
 } from '../domain/import.js'
+import { findRunningImportByMid as findRunningImportByMidShared } from './import-run-queries.js'
 import { reconcilePendingIntents } from './reconcile-pending-intents.js'
 import { mapWithConcurrencyLimit } from './request-pool.js'
 
@@ -897,29 +898,7 @@ function upsertWatchLaterItem(database, { runId, media }) {
 }
 
 function findRunningImportByMid(mid) {
-    for (const run of runningImports.values()) {
-        if (run.mid === mid) {
-            return run
-        }
-    }
-
-    const row = getDatabase().prepare(`
-        SELECT id
-        FROM ${TABLES.importRuns}
-        WHERE source_mid = $sourceMid
-          AND status = $status
-        ORDER BY started_at DESC
-        LIMIT 1
-    `).get({
-        sourceMid: mid,
-        status: IMPORT_STATUS.running
-    })
-
-    if (!row) {
-        return null
-    }
-
-    return { runId: row.id, mid }
+    return findRunningImportByMidShared(mid, runningImports)
 }
 
 function mapImportRunRow(row) {
