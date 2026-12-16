@@ -383,6 +383,18 @@ describe('listSyncIntents / rebaseConflictRenameIntent', () => {
 })
 
 describe('createMoveIntent / runPendingSyncIntents move', () => {
+    test('同夹拒绝入队', () => {
+        seedMoveFixture()
+        const result = createMoveIntent({
+            folderId: FOLDER_ID,
+            targetFolderId: FOLDER_ID,
+            itemId: ITEM_ID
+        })
+
+        assert.equal(result.error, 'same_folder')
+        assert.equal(countIntents(), 0)
+    })
+
     test('入队成功且幂等键去重', () => {
         seedMoveFixture()
         const first = createMoveIntent({
