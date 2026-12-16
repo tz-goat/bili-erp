@@ -8,8 +8,6 @@ import {
     Input,
     Modal,
     message,
-    Switch,
-    Tooltip,
     Pagination,
     Popconfirm,
     Space,
@@ -24,7 +22,7 @@ import { refreshFolder } from '../../api/imports'
 import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
 import { createMoveIntent, createRemoveIntent, createRenameFolderIntent } from '../../api/sync-intents'
-import { transferWatchLaterItem } from '../../api/watch-later'
+import { removeWatchLaterItem, transferWatchLaterItem } from '../../api/watch-later'
 import { ApiError } from '../../api/client'
 import { triggerSyncRunWithFeedback } from '../sync-center/triggerSyncRunWithFeedback'
 import type {
@@ -80,27 +78,22 @@ const DECISION_COLOR: Record<DecisionStatus, string> = {
     confirmed: 'green'
 }
 
-const SYNC_OVERLAY_LABEL: Record<string, string> = {
-    pending_move_out: '待移出',
-    pending_move_in: '待加入',
-    conflict: '冲突'
-}
-
 type ColumnActions = {
     busyItemId: string | null
     onGenerate: (item: WorkspaceViewItem) => void
     onTransfer: (item: WorkspaceViewItem) => void
     onMove: (item: WorkspaceViewItem) => void
     onRemove: (item: WorkspaceViewItem) => void
+    onWatchLaterRemove: (item: WorkspaceViewItem) => void
 }
 
-type ColumnMode = 'folderOrganize' | 'watchLater' | 'keyFolder'
+type ColumnMode = 'folderOrganize' | 'watchLater'
 
 /**
  * 列对齐旧原型 folder_detail.ejs，去掉本地库未存的三方计数（播放 / 收藏 / 弹幕）。
  * 三列排序一律走服务端：这里只声明 sorter: true 并受控 sortOrder，
  * 不给比较函数——那只会排当前这一页，且时长按 MM:SS 文本比较也不是数值序。
- * 关键收藏夹是归位目标，不在本夹内做整理操作；稍后再看只暴露本地转存。
+ * 关键收藏夹与普通收藏夹共用行内整理操作；稍后再看暴露本地转存与删除。
  */
 function createColumns(
     sort: SortState,
@@ -171,10 +164,6 @@ function createColumns(
         }
     ]
 
-    if (mode === 'keyFolder') {
-        return columns
-    }
-
     if (mode === 'watchLater') {
         return [
             ...columns,
@@ -182,16 +171,27 @@ function createColumns(
                 title: '操作',
                 key: 'actions',
                 fixed: 'right',
-                width: 100,
+                width: 140,
                 render: (_, item) => (
-                    <Button
-                        type="link"
-                        size="small"
-                        loading={actions.busyItemId === item.id}
-                        onClick={() => actions.onTransfer(item)}
-                    >
-                        转存
-                    </Button>
+                    <Space size={4}>
+                        <Button
+                            type="link"
+                            size="small"
+                            loading={actions.busyItemId === item.id}
+                            onClick={() => actions.onTransfer(item)}
+                        >
+                            转存
+                        </Button>
+                        <Button
+                            type="link"
+                            size="small"
+                            danger
+                            loading={actions.busyItemId === item.id}
+                            onClick={() => actions.onWatchLaterRemove(item)}
+                        >
+                            删除
+                        </Button>
+                    </Space>
                 )
             }
         ]
@@ -215,51 +215,10 @@ function createColumns(
             )
         },
         {
-            title: '同步标记',
-            key: 'syncOverlay',
-            width: 120,
-            render: (_, item) => {
-                const marks = item.sync.overlayMarks ?? []
-                if (marks.length === 0) {
-                    return <Typography.Text type="secondary">—</Typography.Text>
-                }
-
-                return (
-                    <Space size={4} wrap>
-                        {marks.map((mark) => (
-                            <Tag key={mark} color={mark === 'conflict' ? 'red' : 'gold'}>
-                                {SYNC_OVERLAY_LABEL[mark] ?? mark}
-                            </Tag>
-                        ))}
-                    </Space>
-                )
-            }
-        },
-        {
-            title: '建议摘要',
-            key: 'suggestion',
-            width: 180,
-            render: (_, item) => {
-                if (!item.suggestionSummary.hasSuggestions || !item.suggestionSummary.topCandidate) {
-                    return <Typography.Text type="secondary">未生成</Typography.Text>
-                }
-
-                const top = item.suggestionSummary.topCandidate
-                return (
-                    <Typography.Text title={top.reason}>
-                        {top.folderTitle}
-                        {item.suggestionSummary.candidateCount > 1
-                            ? ` 等 ${item.suggestionSummary.candidateCount} 个`
-                            : ''}
-                    </Typography.Text>
-                )
-            }
-        },
-        {
             title: '操作',
             key: 'actions',
             fixed: 'right',
-            width: 210,
+            width: 230,
             render: (_, item) => (
                 <Space size={4}>
                     <Button
@@ -277,7 +236,7 @@ function createColumns(
                         loading={actions.busyItemId === item.id}
                         onClick={() => actions.onRemove(item)}
                     >
-                        移出
+                        取消收藏
                     </Button>
                     <Button
                         type="link"
@@ -285,7 +244,7 @@ function createColumns(
                         loading={actions.busyItemId === item.id}
                         onClick={() => actions.onGenerate(item)}
                     >
-                        生成建议
+                        归位建议
                     </Button>
                 </Space>
             )
@@ -328,7 +287,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [renameOpen, setRenameOpen] = useState(false)
     const [renameTitle, setRenameTitle] = useState('')
     const [renaming, setRenaming] = useState(false)
-    const [includePendingSync, setIncludePendingSync] = useState(false)
+    const [watchLaterRemoveItem, setWatchLaterRemoveItem] = useState<WorkspaceViewItem | null>(null)
+    const [watchLaterRemoving, setWatchLaterRemoving] = useState(false)
 
     const { view, loading, error, reload } = useWorkspaceView(container?.id ?? null, {
         page,
@@ -349,7 +309,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const description = viewContainer?.description
     const canUnmark = keyFolderIds.length > 1
     const pagination = view?.list.pagination
-    const columnMode: ColumnMode = isWatchLater ? 'watchLater' : isKeyFolder ? 'keyFolder' : 'folderOrganize'
+    const columnMode: ColumnMode = isWatchLater ? 'watchLater' : 'folderOrganize'
     const moveTargetFolders = transferFolders.filter((folder) => folder.id !== container.id)
 
     const handleTableChange: TableProps<WorkspaceViewItem>['onChange'] = (_pagination, _filters, sorter) => {
@@ -403,10 +363,15 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 contextContainerId: container.id,
                 contextType: isWatchLater ? 'watch_later' : 'folder'
             })
+            if (result.skipped?.reason === 'no_candidate_matched') {
+                message.warning(result.skipped.message)
+                reload()
+                return
+            }
             setSuggestionModal({ item, result })
             reload()
         } catch (err) {
-            message.error(err instanceof Error ? err.message : '生成建议失败')
+            message.error(err instanceof Error ? err.message : '归位建议失败')
         } finally {
             setBusyItemId(null)
         }
@@ -488,6 +453,27 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             message.error(err instanceof Error ? err.message : '入队失败')
         } finally {
             setRemoving(false)
+            setBusyItemId(null)
+        }
+    }
+
+    const handleWatchLaterRemoveConfirm = async () => {
+        if (!watchLaterRemoveItem) {
+            return
+        }
+
+        setWatchLaterRemoving(true)
+        setBusyItemId(watchLaterRemoveItem.id)
+        try {
+            await removeWatchLaterItem(watchLaterRemoveItem.id)
+            message.success('已从待处理列表移除')
+            setWatchLaterRemoveItem(null)
+            onSidebarReload()
+            reload()
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : '删除失败')
+        } finally {
+            setWatchLaterRemoving(false)
             setBusyItemId(null)
         }
     }
@@ -687,18 +673,6 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 title={isWatchLater ? '待处理项' : '收藏项'}
                 extra={
                     <Space>
-                        {!isWatchLater && !isKeyFolder && (
-                            <Tooltip title="写回链路未接入前仅展示标记，暂不支持展开待同步虚拟行">
-                                <Switch
-                                    size="small"
-                                    checked={includePendingSync}
-                                    onChange={setIncludePendingSync}
-                                    checkedChildren="含待同步"
-                                    unCheckedChildren="含待同步"
-                                    disabled
-                                />
-                            </Tooltip>
-                        )}
                         <Input.Search
                             allowClear
                             placeholder="搜索标题或 UP 主"
@@ -735,7 +709,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     onGenerate: handleGenerate,
                                     onTransfer: setTransferItem,
                                     onMove: setMoveItem,
-                                    onRemove: setRemoveItem
+                                    onRemove: setRemoveItem,
+                                    onWatchLaterRemove: setWatchLaterRemoveItem
                                 },
                                 columnMode
                             )}
@@ -768,9 +743,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             </Card>
 
             <Modal
-                title="移出收藏夹"
+                title="取消收藏"
                 open={removeItem != null}
-                okText="移出并同步"
+                okText="取消收藏并同步"
                 okButtonProps={{ danger: true }}
                 confirmLoading={removing}
                 onOk={() => void handleRemoveConfirm()}
@@ -779,6 +754,21 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             >
                 <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
                     {`「${removeItem?.title ?? ''}」将写回 B 站并从当前收藏夹移出，不会放进别的夹。`}
+                </Typography.Paragraph>
+            </Modal>
+
+            <Modal
+                title="删除稍后再看"
+                open={watchLaterRemoveItem != null}
+                okText="删除"
+                okButtonProps={{ danger: true }}
+                confirmLoading={watchLaterRemoving}
+                onOk={() => void handleWatchLaterRemoveConfirm()}
+                onCancel={watchLaterRemoving ? undefined : () => setWatchLaterRemoveItem(null)}
+                destroyOnHidden
+            >
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                    {`「${watchLaterRemoveItem?.title ?? ''}」将移出待处理列表；B 站稍后再看列表不变。`}
                 </Typography.Paragraph>
             </Modal>
 

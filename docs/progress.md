@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：6.7 已删 `item_sync_status`；6.8–6.10 已落地。** 下一步：测试夹真机 move / remove；确认→入队 move 闭环。
+**当前节点：工作区行操作与右栏瘦身已落地。** move 成功写当前 `source_fav_time`；关键夹与普通夹同一套行操作；稍后再看本地「删除」。下一步：确认→入队 move 闭环（可选）、3.4 打磨。
 
 ## 2. 前置：版本控制基线
 
@@ -152,7 +152,10 @@
 - **写回与同步口径**：B 站为主权来源；一切写回先落成 `sync_intents`，人工触发、单串行、保守冲突；`pending` 意图只做只读叠加，不写进 `source_*`；`item_sync_status` 废弃，同步状态由意图派生（见 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)）
 - **move 执行前探测口径**：POST 前先查源夹是否仍含该视频；不在源夹才查目标夹。源夹与目标夹都没有时标 `conflict`、不 POST（避免 B 站对已删视频仍返回 `code=0` 时本地误标成功）。`11010` 与网络重试后再探测。
 - **工作区「移动并同步」口径**：入队前不刷新整夹，只查本地 `is_active`。两边都没有时 `conflict` 且不改归属；通知与同步中心原因列为「源夹和目标夹都没有该视频，请刷新当前收藏夹」。手动刷新按钮仍在。
-- **单条 remove 口径**：收藏夹行内「移出并同步」，稍后再看与多选不做。执行前只翻源夹；还在则 `batch-del`，`code=0` 或 `11010` 后关本地归属。源夹已无该视频当成功，同样关本地归属。失败去同步中心重试。导入/刷新不把 remove 转成 `conflict`。
+- **单条 remove 口径**：收藏夹行内「取消收藏并同步」，稍后再看不做 B 站 remove。执行前只翻源夹；还在则 `batch-del`，`code=0` 或 `11010` 后关本地归属。源夹已无该视频当成功，同样关本地归属。失败去同步中心重试。导入/刷新不把 remove 转成 `conflict`。
+- **move 成功写收藏时间口径**：`applyMoveSuccessToSource` 为目标夹 membership 写入当前 `source_fav_time`（ISO），默认倒序可见；单夹刷新后用 B 站 `fav_time` 覆盖。
+- **工作区行操作口径**：关键收藏夹与普通收藏夹同一套右栏（整理状态 + 移动 / 取消收藏 / 归位建议）；右栏不再展示「同步标记」「建议摘要」与禁用「含待同步」开关。`no_candidate_matched` 时只 `warning`，不开归位建议弹窗。
+- **稍后再看删除口径**：`PUT /api/watch-later/:itemId/remove` 只写 `watch_later_state.status = removed`，不改 `source_*`、不写 B 站；待处理列表仍只展示 `pending`。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。
 - **冲突恢复口径（保守策略）**：远端标题 ≠ 基线时 intent 置 `conflict` 并停手，不自动覆盖。恢复流程为：刷新单夹拉到远端标题 → 取消冲突 intent → 以新基线重建改名 intent → 执行。真机已在测试收藏夹上走通一遍。

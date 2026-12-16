@@ -43,6 +43,31 @@ export async function transferWatchLaterItem({ itemId, payload } = {}) {
     })
 }
 
+/**
+ * 本地删除：只写 watch_later_state，不改 source_*，也不调 B 站。
+ */
+export async function removeWatchLaterItem({ itemId } = {}) {
+    migrateDatabase()
+
+    const database = getDatabase()
+    const normalizedItemId = typeof itemId === 'string' ? itemId.trim() : ''
+
+    if (!findSourceItem(database, normalizedItemId)) {
+        return { error: WATCH_LATER_SOURCE_ITEM_NOT_FOUND, itemId: normalizedItemId || itemId }
+    }
+
+    if (!findActiveWatchLaterItem(database, normalizedItemId)) {
+        return { error: WATCH_LATER_ITEM_NOT_FOUND, itemId: normalizedItemId }
+    }
+
+    return upsertWatchLaterState(database, {
+        itemId: normalizedItemId,
+        status: WATCH_LATER_STATUS.removed,
+        targetFolderId: null,
+        targetFolderTitle: null
+    })
+}
+
 function upsertWatchLaterState(database, { itemId, status, targetFolderId, targetFolderTitle }) {
     const now = new Date().toISOString()
     const previous = findWatchLaterState(database, itemId)
