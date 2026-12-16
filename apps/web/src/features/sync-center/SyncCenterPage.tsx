@@ -11,6 +11,9 @@ import {
     type SyncIntentItem,
     type SyncIntentStatus
 } from '../../api/sync-intents'
+import { fetchImportSchedule, startImport, type ImportScheduleInfo } from '../../api/imports'
+import { SyncScheduleHint } from './SyncScheduleHint'
+import { pollImportUntilSettled } from './pollImportUntilSettled'
 import { describeSyncError, triggerSyncRunWithFeedback } from './triggerSyncRunWithFeedback'
 
 const { Header, Content } = Layout
@@ -50,6 +53,11 @@ const STATUS_COLOR: Record<SyncIntentStatus, string> = {
     cancelled: 'default'
 }
 
+async function fetchSyncCenterSnapshot() {
+    const [result, scheduleResult] = await Promise.all([listSyncIntents(), fetchImportSchedule()])
+    return { items: result.items, schedule: scheduleResult }
+}
+
 /**
  * 同步中心：Dense table 单列表（原型 A）。独立路由 /sync。
  */
@@ -58,22 +66,44 @@ export function SyncCenterPage() {
     const [loading, setLoading] = useState(true)
     const [running, setRunning] = useState(false)
     const [busyId, setBusyId] = useState<string | null>(null)
+    const [schedule, setSchedule] = useState<ImportScheduleInfo | null>(null)
+    const [reimporting, setReimporting] = useState(false)
 
     const reload = useCallback(async () => {
         setLoading(true)
         try {
-            const result = await listSyncIntents()
-            setItems(result.items)
+            const snapshot = await fetchSyncCenterSnapshot()
+            setItems(snapshot.items)
+            setSchedule(snapshot.schedule)
         } catch (error) {
-            message.error(describeSyncError(error, '加载同步意图失败'))
+            message.error(describeSyncError(error, '加载同步中心失败'))
         } finally {
             setLoading(false)
         }
     }, [])
 
     useEffect(() => {
-        void reload()
-    }, [reload])
+        let cancelled = false
+
+        fetchSyncCenterSnapshot()
+            .then((snapshot) => {
+                if (!cancelled) {
+                    setItems(snapshot.items)
+                    setSchedule(snapshot.schedule)
+                    setLoading(false)
+                }
+            })
+            .catch((error: unknown) => {
+                if (!cancelled) {
+                    message.error(describeSyncError(error, '加载同步中心失败'))
+                    setLoading(false)
+                }
+            })
+
+        return () => {
+            cancelled = true
+        }
+    }, [])
 
     const handleRun = async () => {
         setRunning(true)
@@ -82,6 +112,26 @@ export function SyncCenterPage() {
             await reload()
         } finally {
             setRunning(false)
+        }
+    }
+
+    const handleReimport = async () => {
+        setReimporting(true)
+        try {
+            const summary = await startImport('all')
+            const run = await pollImportUntilSettled(summary.runId)
+            if (run.status === 'failed') {
+                throw new Error(run.errorMessage || run.warning?.message || '导入失败')
+            }
+            message.success('重新导入完成')
+            if (run.warning?.message) {
+                message.warning(run.warning.message)
+            }
+            await reload()
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : '重新导入失败')
+        } finally {
+            setReimporting(false)
         }
     }
 
@@ -121,6 +171,10 @@ export function SyncCenterPage() {
                     return '移出'
                 }
 
+                if (opType === 'import_all') {
+                    return '全量导入'
+                }
+
                 return opType
             }
         },
@@ -128,6 +182,10 @@ export function SyncCenterPage() {
             title: '内容',
             key: 'content',
             render: (_, row) => {
+                if (row.kind === 'import' || row.opType === 'import_all') {
+                    return row.targetTitle ?? '收藏夹 + 稍后再看'
+                }
+
                 const folderLine = (
                     <span>
                         <Typography.Text>{row.folderTitle ?? row.folderId ?? '—'}</Typography.Text>
@@ -175,7 +233,10 @@ export function SyncCenterPage() {
             title: '动作',
             key: 'actions',
             width: 220,
-            render: (_, row) => (
+            render: (_, row) =>
+                row.kind === 'import' || row.opType === 'import_all' ? (
+                    <Typography.Text type="secondary">—</Typography.Text>
+                ) : (
                 <RowActions
                     intent={row}
                     busy={busyId === row.id}
@@ -199,11 +260,13 @@ export function SyncCenterPage() {
                         })
                     }
                 />
-            )
+                )
         }
     ]
 
-    const pendingCount = items.filter((item) => item.status === 'pending').length
+    const pendingCount = items.filter(
+        (item) => item.kind !== 'import' && item.opType !== 'import_all' && item.status === 'pending'
+    ).length
 
     return (
         <Layout style={shellStyle}>
@@ -211,7 +274,11 @@ export function SyncCenterPage() {
                 <Typography.Title level={4} style={titleStyle}>
                     视频收藏后台
                 </Typography.Title>
-                <Space>
+                <Space size={8}>
+                    <Button size="small" type="primary" loading={reimporting} onClick={() => void handleReimport()}>
+                        重新导入
+                    </Button>
+                    <SyncScheduleHint schedule={schedule} />
                     <Link to="/">
                         <Button size="small">回工作区</Button>
                     </Link>
