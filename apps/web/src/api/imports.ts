@@ -33,6 +33,24 @@ export function fetchImportRun(runId: string) {
     return request<ImportRunDetail>(`/api/imports/${encodeURIComponent(runId)}`)
 }
 
+export type ImportScheduleInfo = {
+    at: string
+    timeZone: string
+    running: boolean
+    last: {
+        runId: string
+        status: 'succeeded' | 'failed'
+        startedAt: string | null
+        finishedAt: string | null
+        errorMessage: string | null
+    } | null
+    nextAt: string | null
+}
+
+export function fetchImportSchedule() {
+    return request<ImportScheduleInfo>('/api/imports/schedule')
+}
+
 export type FolderRefreshOutcome = 'ok' | 'ok_empty' | 'failed'
 
 export type FolderRefreshResult = {

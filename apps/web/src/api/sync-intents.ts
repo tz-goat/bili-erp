@@ -2,9 +2,12 @@ import { request } from './client'
 
 export type SyncIntentStatus = 'pending' | 'running' | 'conflict' | 'failed' | 'succeeded' | 'cancelled'
 
-export type SyncIntentOpType = 'rename_folder' | 'move' | 'remove'
+export type SyncIntentOpType = 'rename_folder' | 'move' | 'remove' | 'import_all'
+
+export type SyncCenterItemKind = 'intent' | 'import'
 
 export type SyncIntentItem = {
+    kind?: SyncCenterItemKind
     id: string
     opType: SyncIntentOpType | (string & {})
     status: SyncIntentStatus
