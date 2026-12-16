@@ -19,6 +19,10 @@ export const SERVER_PORT = Number(process.env.SERVER_PORT) || 3001
 export const AUTH_USER = process.env.AUTH_USER?.trim() || 'admin'
 export const AUTH_PASSWORD = process.env.AUTH_PASSWORD?.trim() || ''
 export const DEFAULT_BILI_MID = process.env.BILI_MID?.trim() || '39640918'
+/** 每日定时全量导入的当地钟点，与 crontab 对齐，默认 03:00。 */
+export const SCHEDULED_IMPORT_AT = process.env.SCHEDULED_IMPORT_AT?.trim() || '03:00'
+/** crontab 调用 POST /api/imports/scheduled 时使用的 Bearer；未设则接口 503。 */
+export const SCHEDULED_IMPORT_TOKEN = process.env.SCHEDULED_IMPORT_TOKEN?.trim() || ''
 /** 打开库时再解析路径，避免 ESM 加载顺序把开发库路径冻死在 import 阶段。 */
 export function resolveDatabasePath() {
     return process.env.SQLITE_DATABASE_PATH?.trim() || path.join(DATA_DIRECTORY, 'pl-dashboard.sqlite')
