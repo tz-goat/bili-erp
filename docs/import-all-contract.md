@@ -22,6 +22,24 @@
 POST /api/imports            启动一次导入，立即返回
 GET  /api/imports/:runId     查询某次导入的状态与结果
 GET  /api/imports/latest     查询最近一次导入
+GET  /api/imports/schedule 顶栏：上次结束导入、是否在跑、下次计划时刻
+POST /api/imports/scheduled 生产定时任务专用（Bearer，见下文）
+```
+
+### `GET /api/imports/schedule`
+
+返回 `at`（如 `03:00`）、`timeZone`（默认 `TZ` 或 `Asia/Shanghai`）、`running`、`last`（最近一条已结束的全量导入）、`nextAt`（展示用本地时间）。不写 `sync_intents`。
+
+### `POST /api/imports/scheduled`
+
+- 请求头：`Authorization: Bearer $SCHEDULED_IMPORT_TOKEN`
+- 未配置 token → `503 scheduled_import_not_configured`
+- token 错误 → `401 scheduled_import_unauthorized`
+- 成功语义同 `POST /api/imports`（`scope=all`）；`import_already_running` 仍为 `409`
+- 生产 crontab 示例（钟点与 `SCHEDULED_IMPORT_AT` 一致）：
+
+```text
+0 3 * * * curl -fsS -X POST -H "Authorization: Bearer $SCHEDULED_IMPORT_TOKEN" http://127.0.0.1:3001/api/imports/scheduled
 ```
 
 ### `POST /api/imports`
@@ -219,7 +237,7 @@ interface ImportModule {
 ## 8. 它明确不做什么
 
 - **不生成归位建议**。计划里写死了建议是「按需触发，不在导入后自动全量生成」[project-plan.md:L227](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md#L227)。导入只搬数据，不做判断。
-- **不做自动同步或定时同步**。一期只支持手动触发 [project-plan.md:L27-L34](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md#L27-L34)。
+- **不自动写回 B 站**。定时仅刷新来源（`scheduled` + crontab）；浏览器与工作区「重新导入」仍走 `POST /api/imports`。
 - **不写本地增强数据**。见第 5 节。
 - **不调用平台写接口**。一期是只读导入。
 - **不让调用方关心细节**。分页、Cookie、上游字段差异、去重都压在实现里 [codebase-design.md:L186-L188](file:///Users/dateng/pl-dashboard-2610/docs/codebase-design.md#L186-L188)。
