@@ -41,8 +41,7 @@ POST /api/items/:itemId/suggestions
 | `contextType`        | 否   | `folder` 或 `watch_later`                                       |
 | `limit`              | 否   | 候选数量，默认 3                                                |
 
-`contextContainerId` 只是**记录来源**，不是候选的硬约束。
-用户可以从 `稍后再看池` 里触发建议，但候选目标仍然是全部符合条件的收藏夹。
+`contextType = folder` 时，`contextContainerId` 是候选排除项：当前夹不进入候选，先丢掉再按 `limit` 截断。只有当前夹命中时返回 `already_in_folder`，不落库。`watch_later` 不排除。
 
 ## 4. 输出
 
@@ -92,13 +91,12 @@ POST /api/items/:itemId/suggestions
 }
 ```
 
-原因码一期只保留三种：
-
 | reason                 | 触发条件                                   |
 | ---------------------- | ------------------------------------------ |
 | `item_not_found`       | 收藏项不存在                               |
 | `no_profile_completed` | 没有任何已填写说明的关键收藏夹             |
 | `no_candidate_matched` | 有说明可用，但没有任何候选达到最低匹配门槛 |
+| `already_in_folder`    | 收藏夹上下文里只有当前夹命中，分类已正确   |
 
 `no_profile_completed` 直接对应项目计划里那条约束：关键收藏夹只有在说明填写完成后才参与建议。
 

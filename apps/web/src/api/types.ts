@@ -164,7 +164,8 @@ export type SuggestionCandidate = {
     evidenceTags: string[]
 }
 
-export type SuggestionSkipReason = 'item_not_found' | 'no_profile_completed' | 'no_candidate_matched'
+export type SuggestionSkipReason =
+    'item_not_found' | 'no_profile_completed' | 'no_candidate_matched' | 'already_in_folder'
 
 /** 按需生成建议的完整结果；skipped 非空时 candidates 为空。 */
 export type SuggestionResult = {

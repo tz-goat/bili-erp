@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-15
+> 最后更新：2026-12-16
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：工作区行操作与右栏瘦身已落地。** move 成功写当前 `source_fav_time`；关键夹与普通夹同一套行操作；稍后再看本地「删除」。下一步：确认→入队 move 闭环（可选）、3.4 打磨。
+**当前节点：收藏夹内「采用」会入队 move 并执行。** 归位候选排除当前夹；只有当前夹命中时提示已在正确收藏夹。下一步：3.4 打磨。
 
 ## 2. 前置：版本控制基线
 
@@ -126,6 +126,7 @@
 | 6.8 | 单条 `move`：`POST /sync-intents`（`opType=move`）+ 执行器 + 工作区「移动并同步」 | 已定 | 完成 | 完成 |
 | 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`；remove 不转 conflict） | 已定 | 完成 | —      |
 | 6.10 | 单条 `remove`：`POST /sync-intents`（`opType=remove`）+ 执行器 + 工作区「移出并同步」 | 已定 | 完成 | 完成 |
+| 6.11 | 收藏夹内采用：候选排除当前夹；采用后入队 `move` 并 `/run` | 已定 | 完成 | 完成 |
 
 ## 7. 口径说明
 
@@ -154,7 +155,8 @@
 - **工作区「移动并同步」口径**：入队前不刷新整夹，只查本地 `is_active`。两边都没有时 `conflict` 且不改归属；通知与同步中心原因列为「源夹和目标夹都没有该视频，请刷新当前收藏夹」。手动刷新按钮仍在。
 - **单条 remove 口径**：收藏夹行内「取消收藏并同步」，稍后再看不做 B 站 remove。执行前只翻源夹；还在则 `batch-del`，`code=0` 或 `11010` 后关本地归属。源夹已无该视频当成功，同样关本地归属。失败去同步中心重试。导入/刷新不把 remove 转成 `conflict`。
 - **move 成功写收藏时间口径**：`applyMoveSuccessToSource` 为目标夹 membership 写入当前 `source_fav_time`（ISO），默认倒序可见；单夹刷新后用 B 站 `fav_time` 覆盖。
-- **工作区行操作口径**：关键收藏夹与普通收藏夹同一套右栏（整理状态 + 移动 / 取消收藏 / 归位建议）；右栏不再展示「同步标记」「建议摘要」与禁用「含待同步」开关。`no_candidate_matched` 时只 `warning`，不开归位建议弹窗。
+- **工作区行操作口径**：关键收藏夹与普通收藏夹同一套右栏（整理状态 + 移动 / 取消收藏 / 归位建议）；右栏不再展示「同步标记」「建议摘要」与禁用「含待同步」开关。`no_candidate_matched` 与 `already_in_folder` 时只 `warning`，不开归位建议弹窗。
+- **采用并移动口径**：收藏夹上下文的候选不含当前夹。只有当前夹命中视为分类正确。点「采用」先写 `item_decisions`，再入队 `move` 并 `/run`。入队失败保留决定，可再点行内「移动」。稍后再看没有归位建议。
 - **稍后再看删除口径**：`PUT /api/watch-later/:itemId/remove` 只写 `watch_later_state.status = removed`，不改 `source_*`、不写 B 站；待处理列表仍只展示 `pending`。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。

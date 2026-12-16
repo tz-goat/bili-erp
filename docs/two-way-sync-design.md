@@ -208,9 +208,10 @@ B 站**没有任何版本令牌**（无 `etag` / `version` / `update_time`，`mt
 | 本地增强 | `key_folders` / `folder_profiles` / `item_decisions` 等 | 用户「想要什么」               |
 | 写回意图 | `sync_intents`                                          | 「要推送到外部的动作」         |
 
-- 「确认归到 A」→ **只写 `item_decisions`**，不自动建意图（执行要显式触发）。
+- `confirm` API **只写 `item_decisions`**，不建意图。
+- 工作区在收藏夹里点「采用」：前端写完决定后入队 `move` 并立刻 `/run`。目标夹就是当前夹时不入队。
 - 手动移动 / 重命名 → 可**直接产生意图**，不经过 decision。
-- 二者语义不同：decision 是**目标态**，intent 是**动作**。
+- 二者语义不同：decision 是**目标态**，intent 是**动作**。决定写入成功、入队失败时决定保留，行内「移动」可重试。
 
 ## 11. 对数据模型的影响
 

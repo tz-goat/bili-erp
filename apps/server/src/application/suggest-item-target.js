@@ -15,7 +15,8 @@ import { formatDateTime } from './format-datetime.js'
 const SKIP_MESSAGES = {
     [SUGGESTION_SKIP_REASONS.itemNotFound]: '收藏项不存在，无法生成归位建议',
     [SUGGESTION_SKIP_REASONS.noProfileCompleted]: '当前没有填写过收藏夹说明的关键收藏夹，无法生成归位建议',
-    [SUGGESTION_SKIP_REASONS.noCandidateMatched]: '已填写说明的收藏夹都没有命中关键词，暂无归位建议'
+    [SUGGESTION_SKIP_REASONS.noCandidateMatched]: '已填写说明的收藏夹都没有命中关键词，暂无归位建议',
+    [SUGGESTION_SKIP_REASONS.alreadyInFolder]: '已在正确收藏夹，无需移动'
 }
 
 /**
@@ -40,9 +41,25 @@ export async function suggestItemTarget({ itemId, payload } = {}) {
         return createSkippedResult({ itemId, generatedAt, reason: SUGGESTION_SKIP_REASONS.noProfileCompleted })
     }
 
-    const candidates = buildSuggestionCandidates({ item, profiles, limit: context.limit })
+    const excludeFolderId = context.contextType === 'folder' ? context.contextFolderId : null
+    const scoringProfiles = excludeFolderId
+        ? profiles.filter((profile) => profile.folderId !== excludeFolderId)
+        : profiles
+    const candidates = buildSuggestionCandidates({ item, profiles: scoringProfiles, limit: context.limit })
     if (candidates.length === 0) {
-        return createSkippedResult({ itemId, generatedAt, reason: SUGGESTION_SKIP_REASONS.noCandidateMatched })
+        const currentProfile = excludeFolderId
+            ? profiles.find((profile) => profile.folderId === excludeFolderId)
+            : null
+        const alreadyInFolder = currentProfile
+            ? buildSuggestionCandidates({ item, profiles: [currentProfile], limit: 1 }).length > 0
+            : false
+        return createSkippedResult({
+            itemId,
+            generatedAt,
+            reason: alreadyInFolder
+                ? SUGGESTION_SKIP_REASONS.alreadyInFolder
+                : SUGGESTION_SKIP_REASONS.noCandidateMatched
+        })
     }
 
     const suggestionGroupId = createSuggestionGroupId(generatedAt)
@@ -65,8 +82,8 @@ export async function suggestItemTarget({ itemId, payload } = {}) {
 }
 
 /**
- * contextContainerId 只是「用户从哪儿触发的」这一记录，不是候选的硬约束，
- * 所以这里只校验存在性：不存在就退化成 null，不让 FK 约束把整次建议打挂。
+ * contextContainerId 记录触发来源。收藏夹上下文里它也是候选排除项：
+ * 当前夹不再作为移动目标。不存在就退化成 null，不让 FK 约束把整次建议打挂。
  */
 function normalizeContext(database, payload) {
     const body = payload ?? {}

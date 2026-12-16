@@ -363,7 +363,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 contextContainerId: container.id,
                 contextType: isWatchLater ? 'watch_later' : 'folder'
             })
-            if (result.skipped?.reason === 'no_candidate_matched') {
+            if (result.skipped?.reason === 'no_candidate_matched' || result.skipped?.reason === 'already_in_folder') {
                 message.warning(result.skipped.message)
                 reload()
                 return
@@ -568,7 +568,12 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     }
 
     const handleConfirmCandidate = async (candidate: SuggestionCandidate) => {
-        if (!suggestionModal) {
+        if (!suggestionModal || !container) {
+            return
+        }
+
+        if (container.type === 'folder' && candidate.folderId === container.id) {
+            message.warning('已在正确收藏夹，无需移动')
             return
         }
 
@@ -578,14 +583,51 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 chosenFolderId: candidate.folderId,
                 sourceSuggestionGroupId: suggestionModal.result.suggestionGroupId
             })
-            message.success(`已采用：归入「${candidate.folderTitle}」`)
-            setSuggestionModal(null)
-            reload()
         } catch (err) {
             message.error(err instanceof Error ? err.message : '采用失败')
-        } finally {
             setConfirmingFolderId(null)
+            return
         }
+
+        if (container.type !== 'folder') {
+            message.success(`已采用：归入「${candidate.folderTitle}」`)
+            setSuggestionModal(null)
+            setConfirmingFolderId(null)
+            reload()
+            return
+        }
+
+        try {
+            await createMoveIntent({
+                folderId: container.id,
+                targetFolderId: candidate.folderId,
+                itemId: suggestionModal.item.id
+            })
+        } catch (err) {
+            const sameFolder =
+                err instanceof ApiError &&
+                err.payload &&
+                typeof err.payload === 'object' &&
+                (err.payload as { error?: string }).error === 'same_folder'
+            message[sameFolder ? 'warning' : 'error'](
+                sameFolder ? '已在正确收藏夹，无需移动' : '已记录决定，移动入队失败，可再点「移动」'
+            )
+            setSuggestionModal(null)
+            setConfirmingFolderId(null)
+            reload()
+            return
+        }
+
+        setSuggestionModal(null)
+        setConfirmingFolderId(null)
+        await triggerSyncRunWithFeedback({
+            onSucceeded: () => {
+                onSidebarReload()
+                reload()
+            }
+        })
+        reload()
+        onSidebarReload()
     }
 
     return (

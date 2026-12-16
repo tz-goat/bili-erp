@@ -25,7 +25,8 @@ export const SUGGESTION_GENERATED_BY = {
 export const SUGGESTION_SKIP_REASONS = {
     itemNotFound: 'item_not_found',
     noProfileCompleted: 'no_profile_completed',
-    noCandidateMatched: 'no_candidate_matched'
+    noCandidateMatched: 'no_candidate_matched',
+    alreadyInFolder: 'already_in_folder'
 }
 
 /**

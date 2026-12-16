@@ -129,6 +129,9 @@ score = matched.length          // 命中词数，等权，无权重
 | `item_not_found`        | `source_items` 里查不到该 `itemId`        | `findItem` 返回 null          |
 | `no_profile_completed`  | 有资格比对的收藏夹数量为 0                | `listCompletedProfiles` 为空  |
 | `no_candidate_matched`  | 有收藏夹可参与，但全部被排除或命中数为 0  | `buildSuggestionCandidates` 返回空数组 |
+| `already_in_folder`     | 收藏夹上下文里去掉当前夹后没有其它命中，且当前夹自己命中 | application 层二次打分当前夹 |
+
+收藏夹上下文在打分前丢掉 `contextFolderId`，再 `slice(limit)`，避免当前夹占掉名额。稍后再看上下文不丢。
 
 三个判断的顺序就是上面 1→2→3→4 的顺序，**先遇到哪个就返回哪个**。所以"收藏项不存在"永远优先于"没有候选"。
 

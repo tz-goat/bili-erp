@@ -27,12 +27,12 @@ describe('suggestItemTarget', () => {
             title: '前端工程',
             includeTopics: '前端, 工程化'
         })
-        seedKeyFolderWithProfile({ sourceFolderId: '999', title: '随手拍', includeTopics: '摄影' })
+        const casualFolderId = seedKeyFolderWithProfile({ sourceFolderId: '999', title: '随手拍', includeTopics: '摄影' })
         const itemId = insertItem({ sourceVideoId: 'BV1', title: '前端工程化实践：React 与 TypeScript', intro: 'vite 构建链路' })
 
         const result = await suggestItemTarget({
             itemId,
-            payload: { contextContainerId: frontendFolderId, contextType: 'folder' }
+            payload: { contextContainerId: casualFolderId, contextType: 'folder' }
         })
 
         assert.equal(result.itemId, itemId)
@@ -92,6 +92,59 @@ describe('suggestItemTarget', () => {
 
         assert.equal(result.skipped.reason, 'no_candidate_matched')
         assert.equal(countSuggestionRows(), 0)
+    })
+
+    test('只有当前夹命中时返回 already_in_folder，且不落库', async () => {
+        const frontendFolderId = seedKeyFolderWithProfile({
+            sourceFolderId: '888',
+            title: '前端工程',
+            includeTopics: '前端'
+        })
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: '前端工程化实践' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: { contextContainerId: frontendFolderId, contextType: 'folder' }
+        })
+
+        assert.equal(result.skipped.reason, 'already_in_folder')
+        assert.equal(result.skipped.message, '已在正确收藏夹，无需移动')
+        assert.deepEqual(result.candidates, [])
+        assert.equal(countSuggestionRows(), 0)
+    })
+
+    test('收藏夹上下文先丢掉当前夹再截断，候选仍能凑满 limit', async () => {
+        const currentFolderId = seedKeyFolderWithProfile({ sourceFolderId: '1', title: '当前', includeTopics: '前端' })
+        seedKeyFolderWithProfile({ sourceFolderId: '2', title: '甲', includeTopics: '前端' })
+        seedKeyFolderWithProfile({ sourceFolderId: '3', title: '乙', includeTopics: '前端' })
+        seedKeyFolderWithProfile({ sourceFolderId: '4', title: '丙', includeTopics: '前端' })
+        seedKeyFolderWithProfile({ sourceFolderId: '5', title: '丁', includeTopics: '前端' })
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: '前端' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: { contextContainerId: currentFolderId, contextType: 'folder' }
+        })
+
+        assert.equal(result.skipped, null)
+        assert.deepEqual(result.candidates.map((candidate) => candidate.folderId), ['folder_2', 'folder_3', 'folder_4'])
+    })
+
+    test('稍后再看上下文不排除传入的收藏夹', async () => {
+        const frontendFolderId = seedKeyFolderWithProfile({
+            sourceFolderId: '888',
+            title: '前端工程',
+            includeTopics: '前端'
+        })
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: '前端工程化实践' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: { contextContainerId: frontendFolderId, contextType: 'watch_later' }
+        })
+
+        assert.equal(result.skipped, null)
+        assert.equal(result.candidates[0].folderId, frontendFolderId)
     })
 })
 
