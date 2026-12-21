@@ -33,9 +33,11 @@ POST /api/imports/scheduled 生产定时任务专用（Bearer，见下文）
 ### `POST /api/imports/scheduled`
 
 - 请求头：`Authorization: Bearer $SCHEDULED_IMPORT_TOKEN`
+- **不走**站点 Basic Auth（crontab 无法同时带 `Basic` 与 `Bearer`）；只认上述 Bearer
 - 未配置 token → `503 scheduled_import_not_configured`
-- token 错误 → `401 scheduled_import_unauthorized`
+- token 错误 → `401 scheduled_import_unauthorized`（JSON；不是 Basic 的 `Authentication required`）
 - 成功语义同 `POST /api/imports`（`scope=all`）；`import_already_running` 仍为 `409`
+- `GET /api/imports/schedule` 与浏览器 `POST /api/imports` 仍走 Basic Auth
 - 生产 crontab 示例（钟点与 `SCHEDULED_IMPORT_AT` 一致）：
 
 ```text
