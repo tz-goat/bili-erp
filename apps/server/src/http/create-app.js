@@ -6,7 +6,7 @@ import express from 'express'
 import { WEB_DIST_DIRECTORY } from '../config/env.js'
 import { createDecisionRoutes } from '../routes/decision-routes.js'
 import { createFolderProfileRoutes } from '../routes/folder-profile-routes.js'
-import { createImportRoutes } from '../routes/import-routes.js'
+import { createImportRoutes, handleScheduledImport } from '../routes/import-routes.js'
 import { createKeyFoldersRoutes } from '../routes/key-folders-routes.js'
 import { createSuggestionRoutes } from '../routes/suggestion-routes.js'
 import { createSyncIntentRoutes } from '../routes/sync-intent-routes.js'
@@ -27,7 +27,11 @@ export function createApp() {
         res.json({ ok: true })
     })
 
-    // 鉴权挂在探活之后、所有业务资源之前，用注册顺序界定「公开面」只有 /health。
+    // crontab 只带 Bearer，过不了 Basic。这条挂在闸门前，由 token 自己校验。
+    app.use(express.json())
+    app.post('/api/imports/scheduled', handleScheduledImport)
+
+    // 鉴权挂在探活与 scheduled 之后、其余业务资源之前。
     app.use(createBasicAuthMiddleware())
 
     app.use(express.json())
