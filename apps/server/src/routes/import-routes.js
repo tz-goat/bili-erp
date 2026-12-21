@@ -25,6 +25,35 @@ const SCHEDULED_ERROR_STATUS = {
     [SCHEDULED_IMPORT_UNAUTHORIZED]: 401
 }
 
+/**
+ * crontab 专用：只认 Bearer。必须挂在 Basic Auth 之前，
+ * 因为浏览器闸门和 Bearer 抢同一个 Authorization 头。
+ */
+export async function handleScheduledImport(req, res) {
+    try {
+        const auth = authorizeScheduledImport(req)
+        if (auth.error) {
+            res.status(SCHEDULED_ERROR_STATUS[auth.error] || 401).json({ error: auth.error })
+            return
+        }
+
+        const mid = typeof req.body?.mid === 'string' && req.body.mid.trim()
+            ? req.body.mid.trim()
+            : DEFAULT_BILI_MID
+
+        const result = await startImport({ mid, scope: DEFAULT_IMPORT_SCOPE })
+
+        if (result?.error === IMPORT_ALREADY_RUNNING) {
+            res.status(409).json(result)
+            return
+        }
+
+        res.status(202).json(result)
+    } catch (error) {
+        res.status(400).json({ error: error.message })
+    }
+}
+
 export function createImportRoutes() {
     const router = express.Router()
 
@@ -36,31 +65,6 @@ export function createImportRoutes() {
             res.json(getImportSchedule({ mid }))
         } catch (error) {
             res.status(500).json({ error: error.message })
-        }
-    })
-
-    router.post('/scheduled', async (req, res) => {
-        try {
-            const auth = authorizeScheduledImport(req)
-            if (auth.error) {
-                res.status(SCHEDULED_ERROR_STATUS[auth.error] || 401).json({ error: auth.error })
-                return
-            }
-
-            const mid = typeof req.body?.mid === 'string' && req.body.mid.trim()
-                ? req.body.mid.trim()
-                : DEFAULT_BILI_MID
-
-            const result = await startImport({ mid, scope: DEFAULT_IMPORT_SCOPE })
-
-            if (result?.error === IMPORT_ALREADY_RUNNING) {
-                res.status(409).json(result)
-                return
-            }
-
-            res.status(202).json(result)
-        } catch (error) {
-            res.status(400).json({ error: error.message })
         }
     })
 
