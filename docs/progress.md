@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-16
+> 最后更新：2026-12-16（晚间）
 
 ## 0. 怎么用
 
@@ -21,7 +21,7 @@
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
 | 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
 
-**当前节点：收藏夹内「采用」会入队 move 并执行。** 归位候选排除当前夹；只有当前夹命中时提示已在正确收藏夹。下一步：3.4 打磨。
+**当前节点：定时全量导入进同步中心。** crontab 打 `scheduled`；列表混排 `import_all` 与写回；顶栏重新导入 + 悬停看上次/下次。
 
 ## 2. 前置：版本控制基线
 
@@ -127,6 +127,7 @@
 | 6.9 | 导入/刷新成功后复核 pending 意图（对照 `source_*`，过期标 `conflict`；remove 不转 conflict） | 已定 | 完成 | —      |
 | 6.10 | 单条 `remove`：`POST /sync-intents`（`opType=remove`）+ 执行器 + 工作区「移出并同步」 | 已定 | 完成 | 完成 |
 | 6.11 | 收藏夹内采用：候选排除当前夹；采用后入队 `move` 并 `/run` | 已定 | 完成 | 完成 |
+| 6.12 | 定时全量导入：`scheduled` + `schedule` + 同步中心混排与顶栏 | 已定 | 完成 | 完成 |
 
 ## 7. 口径说明
 
@@ -157,6 +158,7 @@
 - **move 成功写收藏时间口径**：`applyMoveSuccessToSource` 为目标夹 membership 写入当前 `source_fav_time`（ISO），默认倒序可见；单夹刷新后用 B 站 `fav_time` 覆盖。
 - **工作区行操作口径**：关键收藏夹与普通收藏夹同一套右栏（整理状态 + 移动 / 取消收藏 / 归位建议）；右栏不再展示「同步标记」「建议摘要」与禁用「含待同步」开关。`no_candidate_matched` 与 `already_in_folder` 时只 `warning`，不开归位建议弹窗。
 - **采用并移动口径**：收藏夹上下文的候选不含当前夹。只有当前夹命中视为分类正确。点「采用」先写 `item_decisions`，再入队 `move` 并 `/run`。入队失败保留决定，可再点行内「移动」。稍后再看没有归位建议。
+- **定时导入口径**：`SCHEDULED_IMPORT_AT` + `TZ` 算 `nextAt`；`SCHEDULED_IMPORT_TOKEN` 保护 `POST /api/imports/scheduled`。同步中心 `GET /api/sync-intents` 混排全量 `import_runs`（`target_folder_id` 为空）；`pending`/`conflict` 筛掉导入行。顶栏蓝色「重新导入」= 浏览器 `POST /api/imports`；⏱ 仅 hover 信息。
 - **稍后再看删除口径**：`PUT /api/watch-later/:itemId/remove` 只写 `watch_later_state.status = removed`，不改 `source_*`、不写 B 站；待处理列表仍只展示 `pending`。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
 - **单夹刷新元数据口径**：`POST /api/imports/folders/:id/refresh` 先拉取远端收藏夹元数据（标题等）再拉收藏项；元数据拉取失败判 `failed` 且不软失效。远端改名会刷新进本地 `source_folders.title`。

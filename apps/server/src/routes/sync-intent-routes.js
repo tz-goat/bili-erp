@@ -1,10 +1,10 @@
 import express from 'express'
 
+import { listSyncCenterItems } from '../application/list-sync-center-items.js'
 import {
     cancelSyncIntent,
     createSyncIntent,
     listSyncAttempts,
-    listSyncIntents,
     rebaseConflictRenameIntent,
     retrySyncIntent,
     runPendingSyncIntents
@@ -52,7 +52,7 @@ export function createSyncIntentRoutes() {
             const status = typeof req.query.status === 'string' ? req.query.status.trim() : null
             const limitRaw = Number(req.query.limit)
             const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100
-            res.json({ items: listSyncIntents({ status, limit }) })
+            res.json({ items: listSyncCenterItems({ status, limit }) })
         } catch (error) {
             res.status(500).json({ error: error.message })
         }

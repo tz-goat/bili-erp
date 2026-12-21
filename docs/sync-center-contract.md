@@ -2,7 +2,7 @@
 
 ## 1. 目标
 
-独立页面管理写回意图队列：查看历史、失败重试、冲突「刷新基线并重建」、取消，以及兜底「执行待同步」。
+独立页面管理**来源全量导入记录**与**写回意图队列**：按时间混排展示；写回侧支持失败重试、冲突「刷新基线并重建」、取消，以及兜底「执行待同步」。顶栏「重新导入」走浏览器 `POST /api/imports`；调度时刻只读展示。
 
 UI 定稿：单列表 Dense table（无多 Tab）。路由 `/sync`。
 
@@ -23,6 +23,15 @@ GET /api/sync-intents?status=&limit=
 | `limit`  | 默认 100 |
 
 `folderTitle` = 意图创建时基线名（列表左列，历史不可变）；`currentFolderTitle` = 当前 `source_folders.title`（活数据）。禁止用活标题充当历史左列。
+
+`items[]` 混排两类行：
+
+| `kind`   | 来源              | `opType`      | 行内动作 |
+| -------- | ----------------- | ------------- | -------- |
+| `intent` | `sync_intents`    | rename/move…  | 按状态重试/取消/rebase |
+| `import` | `import_runs` 全量 | `import_all` | 只读 `—`（再导入仅顶栏） |
+
+导入 `completed` 在列表层映射为 `succeeded`。`status=pending` / `conflict` 查询**不含**导入行。
 
 响应：
 
