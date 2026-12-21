@@ -281,6 +281,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [transferring, setTransferring] = useState(false)
     const [moveItem, setMoveItem] = useState<WorkspaceViewItem | null>(null)
     const [moving, setMoving] = useState(false)
+    const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([])
+    const [batchMoveOpen, setBatchMoveOpen] = useState(false)
+    const [batchMoving, setBatchMoving] = useState(false)
     const [removeItem, setRemoveItem] = useState<WorkspaceViewItem | null>(null)
     const [removing, setRemoving] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
@@ -324,6 +327,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         }
 
         setPage(1)
+        setSelectedRowKeys([])
     }
 
     const handleMarkKeyFolder = async () => {
@@ -414,6 +418,73 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
         } finally {
             setMoving(false)
             setBusyItemId(null)
+        }
+    }
+
+    const handleBatchMoveConfirm = async (targetFolderId: string) => {
+        if (container.type !== 'folder' || selectedRowKeys.length === 0) {
+            return
+        }
+
+        setBatchMoving(true)
+        let queued = 0
+        let skipped = 0
+        try {
+            for (const itemId of selectedRowKeys) {
+                try {
+                    await createMoveIntent({
+                        folderId: container.id,
+                        targetFolderId,
+                        itemId
+                    })
+                    queued += 1
+                } catch (err) {
+                    if (isItemNotInSourceError(err)) {
+                        skipped += 1
+                        continue
+                    }
+                    throw err
+                }
+            }
+
+            setBatchMoveOpen(false)
+            setSelectedRowKeys([])
+            setBatchMoving(false)
+
+            if (queued === 0) {
+                message.warning(skipped > 0 ? '所选视频已不在当前收藏夹' : '没有可移动的视频')
+                reload()
+                onSidebarReload()
+                return
+            }
+
+            if (skipped > 0) {
+                message.warning(`${skipped} 条已不在当前收藏夹，已跳过`)
+            }
+
+            message.success(`已入队 ${queued} 条，开始同步`)
+
+            await triggerSyncRunWithFeedback({
+                onSucceeded: () => {
+                    onSidebarReload()
+                }
+            })
+            reload()
+            onSidebarReload()
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : '入队失败')
+            if (queued > 0) {
+                message.success(`已入队 ${queued} 条，开始同步`)
+                await triggerSyncRunWithFeedback({
+                    onSucceeded: () => {
+                        onSidebarReload()
+                    }
+                })
+                reload()
+                onSidebarReload()
+            }
+        } finally {
+            setBatchMoving(false)
         }
     }
 
@@ -715,6 +786,15 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 title={isWatchLater ? '待处理项' : '收藏项'}
                 extra={
                     <Space>
+                        {!isWatchLater && (
+                            <Button
+                                size="small"
+                                disabled={selectedRowKeys.length === 0 || batchMoving}
+                                onClick={() => setBatchMoveOpen(true)}
+                            >
+                                移动{selectedRowKeys.length > 0 ? `（${selectedRowKeys.length}）` : ''}
+                            </Button>
+                        )}
                         <Input.Search
                             allowClear
                             placeholder="搜索标题或 UP 主"
@@ -726,11 +806,13 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                 if (next === '') {
                                     setKeyword('')
                                     setPage(1)
+                                    setSelectedRowKeys([])
                                 }
                             }}
                             onSearch={(value) => {
                                 setKeyword(value.trim())
                                 setPage(1)
+                                setSelectedRowKeys([])
                             }}
                         />
                     </Space>
@@ -760,6 +842,14 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                             pagination={false}
                             scroll={{ x: 'max-content' }}
                             onChange={handleTableChange}
+                            rowSelection={
+                                isWatchLater
+                                    ? undefined
+                                    : {
+                                          selectedRowKeys,
+                                          onChange: (keys) => setSelectedRowKeys(keys.map(String))
+                                      }
+                            }
                             locale={{
                                 emptyText: (
                                     <Empty
@@ -777,7 +867,10 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                 total={pagination.total}
                                 showSizeChanger={false}
                                 showTotal={(total) => `共 ${total} 条`}
-                                onChange={setPage}
+                                onChange={(nextPage) => {
+                                    setPage(nextPage)
+                                    setSelectedRowKeys([])
+                                }}
                             />
                         )}
                     </>
@@ -876,6 +969,25 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 onClose={() => setMoveItem(null)}
                 onConfirm={handleMoveConfirm}
             />
+
+            <SelectTargetFolderModal
+                open={batchMoveOpen}
+                itemTitle={`已选 ${selectedRowKeys.length} 条`}
+                folders={moveTargetFolders}
+                confirming={batchMoving}
+                title="移动到收藏夹"
+                description={`已选 ${selectedRowKeys.length} 条将写回 B 站并从当前收藏夹移出。`}
+                okText="移动并同步"
+                onClose={() => setBatchMoveOpen(false)}
+                onConfirm={handleBatchMoveConfirm}
+            />
         </>
     )
+}
+
+function isItemNotInSourceError(error: unknown) {
+    if (!(error instanceof ApiError) || !error.payload || typeof error.payload !== 'object') {
+        return false
+    }
+    return (error.payload as { error?: string }).error === 'item_not_in_source'
 }
