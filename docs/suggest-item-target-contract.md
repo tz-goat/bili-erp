@@ -6,7 +6,7 @@
 
 > 这条收藏项，更适合放进哪个收藏夹？
 
-它是系统里唯一允许 AI 参与、且只参与表达（补理由）的位置：判断由规则负责，AI 只把理由写得更像人话，也是最容易被写歪的位置，所以先把契约固定下来。
+单条与批量归位建议**均由 Agent（DeepSeek）分类**；未配置 `OPENAI_API_KEY` 时返回 `llm_not_configured`，**不回退**旧规则匹配。人工确认与写回仍走 `confirm-item-decision` + `move` 意图。
 契约定住之后，规则匹配、AI 补理由、排序微调这些细节都可以在实现里换，接口不用动。
 
 ## 2. 调用形态
@@ -50,7 +50,7 @@ POST /api/items/:itemId/suggestions
   "itemId": "item_987654321",
   "suggestionGroupId": "sg_20261102_001",
   "generatedAt": "2026-11-02 15:20:00",
-  "generatedBy": "rules",
+  "generatedBy": "ai",
   "candidates": [
     {
       "folderId": "folder_888",
@@ -67,7 +67,7 @@ POST /api/items/:itemId/suggestions
 ### 字段含义
 
 - `suggestionGroupId`：本次建议的分组 id，也是这次写入 `item_suggestions` 的归组依据
-- `generatedBy`：`rules` / `hybrid` / `ai`，落库到 `generated_by`，取值与 `schema.js` 的 `suggestionGeneratedBy` 完全一致
+- `generatedBy`：单条与批量成功路径为 `ai`；落库到 `generated_by`，取值与 `schema.js` 的 `suggestionGeneratedBy` 完全一致
 - `candidates[].rank`：从 1 开始，和 `item_suggestions.rank` 对齐
 - `candidates[].reason`：一句话短理由，面向表格扫读，不写长段推理
 - `candidates[].evidenceTags`：命中的依据标签，如关键词、主题重合点
@@ -82,7 +82,7 @@ POST /api/items/:itemId/suggestions
   "itemId": "item_987654321",
   "suggestionGroupId": null,
   "generatedAt": "2026-11-02 15:20:00",
-  "generatedBy": "rules",
+  "generatedBy": "ai",
   "candidates": [],
   "skipped": {
     "reason": "no_profile_completed",
@@ -94,11 +94,40 @@ POST /api/items/:itemId/suggestions
 | reason                 | 触发条件                                   |
 | ---------------------- | ------------------------------------------ |
 | `item_not_found`       | 收藏项不存在                               |
-| `no_profile_completed` | 没有任何已填写说明的关键收藏夹             |
-| `no_candidate_matched` | 有说明可用，但没有任何候选达到最低匹配门槛 |
-| `already_in_folder`    | 收藏夹上下文里只有当前夹命中，分类已正确   |
+| `no_candidate_matched` | Agent 返回无匹配，或候选均无效（含默认夹、排除词、未知 id） |
+| `already_in_folder`    | Agent 判定应留在当前收藏夹                         |
 
-`no_profile_completed` 直接对应项目计划里那条约束：关键收藏夹只有在说明填写完成后才参与建议。
+`no_profile_completed` 为历史原因码，Agent 路径不再触发。
+
+### LLM 错误（HTTP 非 2xx 响应体）
+
+| error                     | 状态码 | 说明                 |
+| ------------------------- | ------ | -------------------- |
+| `llm_not_configured`      | 503    | 未配置 API Key       |
+| `llm_request_failed`      | 502    | 上游失败或超时       |
+| `invalid_classify_response` | 502  | JSON 无法解析或缺字段 |
+
+## 5.1 批量分类
+
+```text
+POST /api/items/suggestions/batch
+```
+
+Body：
+
+```json
+{
+  "itemIds": ["item_a", "item_b"],
+  "contextContainerId": "folder_3140076935",
+  "contextType": "folder"
+}
+```
+
+- `itemIds` 最多 **20** 条；超出返回 `batch_limit_exceeded`。
+- 一次 LLM 调用；解析失败则**整批** `invalid_classify_response`。
+- 每条结果 `outcome`：`folder` / `stay` / `no_match` / `no_result`。
+- 仅 `outcome=folder` 且 `candidate_folder_id` 合法时写入 `item_suggestions`（每条 1 个候选，`rank=1`）。`stay` / `no_match` / `no_result` 只出现在响应中。
+- Agent **不得**选择 `attr = 0` 的默认收藏夹；确认页人工改目标时可选默认夹。
 
 ## 6. 和其他接口的边界
 
@@ -132,11 +161,12 @@ confirm-item-decision   -> 记录选择（item_decisions）
 
 ## 7. 一期范围内的刻意简化
 
-1. 候选数量固定默认 3，不做动态数量
+1. 单条候选数量固定默认 3；批量每条最多 1 个目标
 2. 只返回短理由，不返回评分、权重拆解或长段推理
-3. 不做批量建议，一次只算一条收藏项
+3. 批量上限 20 条，不做跨页勾选
 4. 不做建议缓存复用，每次触发就产生新分组
 5. 不返回候选收藏夹的统计信息，界面需要时走 workspace view
+6. 不做「无匹配时自动建夹」（见第三段规划）
 
 ## 8. 后续兼容点
 
@@ -152,7 +182,10 @@ confirm-item-decision   -> 记录选择（item_decisions）
 | 内容           | 位置                                           |
 | -------------- | ---------------------------------------------- |
 | 契约与状态枚举 | `src/domain/suggestion.js`                     |
-| 用例编排       | `src/application/suggest-item-target.js`       |
-| 排序与匹配规则 | `src/domain/suggestion-policy.js`              |
-| AI 补理由      | `Suggestion Module` 内部的 `Reasoning Adapter` |
+| 用例编排（单条） | `src/application/suggest-item-target.js`     |
+| 用例编排（批量） | `src/application/suggest-items-batch.js`     |
+| 夹目录组装       | `src/application/agent-classify-catalog.js`  |
+| Agent prompt/解析 | `src/domain/agent-classify-*.js`            |
+| 排除词否决       | `src/domain/agent-classify-policy.js`        |
+| 历史规则匹配     | `src/domain/suggestion-policy.js`（测试/复用） |
 | 候选落库       | `src/adapters/db/*` → `item_suggestions`       |

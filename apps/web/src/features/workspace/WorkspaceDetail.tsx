@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
     Alert,
     Button,
@@ -19,7 +19,12 @@ import type { TableProps } from 'antd'
 import type { CSSProperties } from 'react'
 
 import { refreshFolder } from '../../api/imports'
-import { confirmItemDecision, generateItemSuggestions } from '../../api/items'
+import {
+    AGENT_BATCH_CLASSIFY_LIMIT,
+    confirmItemDecision,
+    generateItemSuggestions,
+    generateItemSuggestionsBatch
+} from '../../api/items'
 import { setKeyFolders } from '../../api/key-folders'
 import { createMoveIntent, createRemoveIntent, createRenameFolderIntent } from '../../api/sync-intents'
 import { removeWatchLaterItem, transferWatchLaterItem } from '../../api/watch-later'
@@ -28,6 +33,7 @@ import { triggerSyncRunWithFeedback } from '../sync-center/triggerSyncRunWithFee
 import type {
     DecisionStatus,
     SidebarItem,
+    AgentBatchClassifyResult,
     SuggestionCandidate,
     SuggestionResult,
     WorkspaceSortBy,
@@ -35,6 +41,8 @@ import type {
     WorkspaceViewItem
 } from '../../api/types'
 import { FolderProfileEditModal } from './FolderProfileEditModal'
+import { AgentBatchClassifyModal } from './AgentBatchClassifyModal'
+import { listAgentMovableRows, type AgentBatchReviewRow } from './agentBatchRows'
 import { ItemSuggestionModal } from './ItemSuggestionModal'
 import { SelectTargetFolderModal } from './SelectTargetFolderModal'
 import { useWorkspaceView } from './useWorkspaceView'
@@ -284,6 +292,15 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([])
     const [batchMoveOpen, setBatchMoveOpen] = useState(false)
     const [batchMoving, setBatchMoving] = useState(false)
+    const [agentClassifying, setAgentClassifying] = useState(false)
+    const [agentBatch, setAgentBatch] = useState<AgentBatchClassifyResult | null>(null)
+    const [agentBatchConfirming, setAgentBatchConfirming] = useState(false)
+    const agentClassifyRequestRef = useRef(0)
+
+    const invalidateAgentClassify = () => {
+        agentClassifyRequestRef.current += 1
+        setAgentBatch(null)
+    }
     const [removeItem, setRemoveItem] = useState<WorkspaceViewItem | null>(null)
     const [removing, setRemoving] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
@@ -328,6 +345,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
 
         setPage(1)
         setSelectedRowKeys([])
+        invalidateAgentClassify()
     }
 
     const handleMarkKeyFolder = async () => {
@@ -375,10 +393,131 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             setSuggestionModal({ item, result })
             reload()
         } catch (err) {
+            if (err instanceof ApiError) {
+                const payload = err.payload as { error?: string; message?: string }
+                if (payload?.error === 'llm_not_configured') {
+                    message.error('未配置 OPENAI_API_KEY，无法使用 Agent 分类')
+                    return
+                }
+            }
             message.error(err instanceof Error ? err.message : '归位建议失败')
         } finally {
             setBusyItemId(null)
         }
+    }
+
+    const handleAgentClassify = async () => {
+        if (container.type !== 'folder' || selectedRowKeys.length === 0) {
+            return
+        }
+
+        if (selectedRowKeys.length > AGENT_BATCH_CLASSIFY_LIMIT) {
+            message.warning(`一次最多 ${AGENT_BATCH_CLASSIFY_LIMIT} 条`)
+            return
+        }
+
+        const requestId = ++agentClassifyRequestRef.current
+        setAgentClassifying(true)
+        try {
+            const result = await generateItemSuggestionsBatch({
+                itemIds: selectedRowKeys,
+                contextContainerId: container.id,
+                contextType: 'folder'
+            })
+            if (requestId !== agentClassifyRequestRef.current) {
+                return
+            }
+            setAgentBatch(result)
+        } catch (err) {
+            if (requestId !== agentClassifyRequestRef.current) {
+                return
+            }
+            if (err instanceof ApiError) {
+                const payload = err.payload as { error?: string; message?: string }
+                if (payload?.error === 'llm_not_configured') {
+                    message.error('未配置 OPENAI_API_KEY')
+                    return
+                }
+            }
+            message.error(err instanceof Error ? err.message : 'Agent 分类失败')
+        } finally {
+            if (requestId === agentClassifyRequestRef.current) {
+                setAgentClassifying(false)
+            }
+        }
+    }
+
+    const handleAgentBatchConfirm = async (rows: AgentBatchReviewRow[]) => {
+        if (container.type !== 'folder') {
+            return
+        }
+
+        const toMove = listAgentMovableRows(rows, container.id)
+
+        setAgentBatchConfirming(true)
+        let queued = 0
+        let skippedNotInSource = 0
+        let failedTitle: string | null = null
+        try {
+            for (const row of toMove) {
+                try {
+                    await confirmItemDecision(row.itemId, {
+                        chosenFolderId: row.targetFolderId!,
+                        sourceSuggestionGroupId: row.suggestionGroupId
+                    })
+                    await createMoveIntent({
+                        folderId: container.id,
+                        targetFolderId: row.targetFolderId!,
+                        itemId: row.itemId
+                    })
+                    queued += 1
+                } catch (err) {
+                    if (isItemNotInSourceError(err)) {
+                        skippedNotInSource += 1
+                        continue
+                    }
+                    failedTitle = row.itemTitle
+                    throw err
+                }
+            }
+        } catch (err) {
+            const label = failedTitle
+            message.error(
+                label
+                    ? `「${label}」确认失败：${err instanceof Error ? err.message : '未知错误'}`
+                    : err instanceof Error
+                      ? err.message
+                      : '确认失败'
+            )
+            const unprocessed = toMove.length - queued - skippedNotInSource
+            if (queued > 0 && unprocessed > 0) {
+                message.warning(`已成功入队 ${queued} 条，另有 ${unprocessed} 条未处理，请重新勾选`)
+            }
+        } finally {
+            setAgentBatchConfirming(false)
+            setAgentBatch(null)
+            setSelectedRowKeys([])
+        }
+
+        if (queued === 0) {
+            if (skippedNotInSource > 0) {
+                message.warning('所选视频已不在当前收藏夹')
+            } else if (toMove.length === 0) {
+                message.info('没有需要移动的视频')
+            }
+            reload()
+            onSidebarReload()
+            return
+        }
+
+        if (skippedNotInSource > 0) {
+            message.warning(`${skippedNotInSource} 条已不在当前收藏夹，已跳过`)
+        }
+
+        message.success(`已入队 ${queued} 条，开始同步`)
+        await triggerSyncRunWithFeedback({ onSucceeded: () => onSidebarReload() })
+        reload()
+        onSidebarReload()
     }
 
     const handleMoveConfirm = async (targetFolderId: string) => {
@@ -787,13 +926,29 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 extra={
                     <Space>
                         {!isWatchLater && (
-                            <Button
-                                size="small"
-                                disabled={selectedRowKeys.length === 0 || batchMoving}
-                                onClick={() => setBatchMoveOpen(true)}
-                            >
-                                移动{selectedRowKeys.length > 0 ? `（${selectedRowKeys.length}）` : ''}
-                            </Button>
+                            <>
+                                <Button
+                                    size="small"
+                                    disabled={
+                                        selectedRowKeys.length === 0 ||
+                                        selectedRowKeys.length > AGENT_BATCH_CLASSIFY_LIMIT ||
+                                        agentClassifying ||
+                                        batchMoving
+                                    }
+                                    loading={agentClassifying}
+                                    onClick={() => void handleAgentClassify()}
+                                >
+                                    Agent 分类
+                                    {selectedRowKeys.length > 0 ? `（${selectedRowKeys.length}）` : ''}
+                                </Button>
+                                <Button
+                                    size="small"
+                                    disabled={selectedRowKeys.length === 0 || batchMoving}
+                                    onClick={() => setBatchMoveOpen(true)}
+                                >
+                                    移动{selectedRowKeys.length > 0 ? `（${selectedRowKeys.length}）` : ''}
+                                </Button>
+                            </>
                         )}
                         <Input.Search
                             allowClear
@@ -807,12 +962,14 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     setKeyword('')
                                     setPage(1)
                                     setSelectedRowKeys([])
+                                    invalidateAgentClassify()
                                 }
                             }}
                             onSearch={(value) => {
                                 setKeyword(value.trim())
                                 setPage(1)
                                 setSelectedRowKeys([])
+                                invalidateAgentClassify()
                             }}
                         />
                     </Space>
@@ -847,7 +1004,10 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     ? undefined
                                     : {
                                           selectedRowKeys,
-                                          onChange: (keys) => setSelectedRowKeys(keys.map(String))
+                                          onChange: (keys) => {
+                                              invalidateAgentClassify()
+                                              setSelectedRowKeys(keys.map(String))
+                                          }
                                       }
                             }
                             locale={{
@@ -870,6 +1030,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                 onChange={(nextPage) => {
                                     setPage(nextPage)
                                     setSelectedRowKeys([])
+                                    invalidateAgentClassify()
                                 }}
                             />
                         )}
@@ -969,6 +1130,18 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 onClose={() => setMoveItem(null)}
                 onConfirm={handleMoveConfirm}
             />
+
+            {agentBatch ? (
+                <AgentBatchClassifyModal
+                    key={agentBatch.results.map((row) => row.itemId).join(',')}
+                    batch={agentBatch}
+                    folders={moveTargetFolders}
+                    currentFolderId={container.type === 'folder' ? container.id : null}
+                    confirming={agentBatchConfirming}
+                    onClose={() => setAgentBatch(null)}
+                    onConfirm={(rows) => void handleAgentBatchConfirm(rows)}
+                />
+            ) : null}
 
             <SelectTargetFolderModal
                 open={batchMoveOpen}

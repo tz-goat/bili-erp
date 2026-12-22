@@ -1,5 +1,21 @@
 import { request } from './client'
-import type { ItemDecisionResult, SuggestionResult } from './types'
+import type { AgentBatchClassifyResult, ItemDecisionResult, SuggestionResult } from './types'
+
+export const AGENT_BATCH_CLASSIFY_LIMIT = 20
+
+/** 最多 20 条 Agent 批量分类；有目标夹的结果会写入 item_suggestions。 */
+export function generateItemSuggestionsBatch(
+    payload: {
+        itemIds: string[]
+        contextContainerId?: string
+        contextType?: 'folder' | 'watch_later'
+    }
+) {
+    return request<AgentBatchClassifyResult>('/api/items/suggestions/batch', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+    })
+}
 
 /** 按需为单条收藏项生成归位候选；会写入一组新的 item_suggestions。 */
 export function generateItemSuggestions(

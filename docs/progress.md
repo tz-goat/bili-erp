@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-16（晚间）
+> 最后更新：2026-12-21
 
 ## 0. 怎么用
 
@@ -19,9 +19,9 @@
 | 前置   | 版本控制基线、凭据清理     | 完成                                                                       |
 | 迭代 1 | 前后端分家底座与初始化流程 | 部分（后端链路已闭环，前端初始化流程与工作区骨架已就绪）                   |
 | 迭代 2 | 工作区主链路与稍后再看池   | 完成（2.1–2.8；2.6 含导入 / 读路径 / 本地 transfer，不做 defer） |
-| 迭代 3 | 归位建议闭环与稳定性打磨   | 未开始                                                                     |
+| 迭代 3 | 归位建议闭环与稳定性打磨   | 部分（Agent 单条/批量分类 + 工作区批量移动已就绪）                         |
 
-**当前节点：定时全量导入进同步中心。** crontab 打 `scheduled`；列表混排 `import_all` 与写回；顶栏重新导入 + 悬停看上次/下次。
+**当前节点：Agent 分类（第二段）。** 工作区多选「Agent 分类」最多 20 条；单条归位建议走 DeepSeek；未配置 Key 不回退规则。第三段（无匹配自动建夹）未做。
 
 ## 2. 前置：版本控制基线
 
@@ -100,7 +100,9 @@
 | #   | 步骤                                                                          | 状态   |
 | --- | ----------------------------------------------------------------------------- | ------ |
 | 3.1 | 3 个候选收藏夹 + 短理由 + 命中依据标签                                        | 完成   |
-| 3.2 | 关键收藏夹必须先填完说明才参与建议                                            | 完成   |
+| 3.2 | 关键收藏夹必须先填完说明才参与建议                                            | 搁置（Agent 路径改为全夹候选 + 词表加权） |
+| 3.3 | Agent 单条建议 + 批量分类（≤20）+ 确认后 move                                 | 完成   |
+| 3.3b | 工作区当前页多选批量移动（人工）                                             | 完成   |
 | 3.4 | 错误提示、空态、异常链路打磨                                                  | 未开始 |
 
 ## 5.5 B 站扫码登录（第 6 节前置）
@@ -158,6 +160,8 @@
 - **move 成功写收藏时间口径**：`applyMoveSuccessToSource` 为目标夹 membership 写入当前 `source_fav_time`（ISO），默认倒序可见；单夹刷新后用 B 站 `fav_time` 覆盖。
 - **工作区行操作口径**：关键收藏夹与普通收藏夹同一套右栏（整理状态 + 移动 / 取消收藏 / 归位建议）；右栏不再展示「同步标记」「建议摘要」与禁用「含待同步」开关。`no_candidate_matched` 与 `already_in_folder` 时只 `warning`，不开归位建议弹窗。
 - **采用并移动口径**：收藏夹上下文的候选不含当前夹。只有当前夹命中视为分类正确。点「采用」先写 `item_decisions`，再入队 `move` 并 `/run`。入队失败保留决定，可再点行内「移动」。稍后再看没有归位建议。
+- **Agent 分类口径**：`POST .../suggestions` 与 `POST .../suggestions/batch` 走 DeepSeek。user prompt 为 JSON。样本跳过「已失效视频」；无词表最多 8 条，已有 `includeTopics` 最多 3 条；空样本省略。`exclude_topics` 服务端否决且不进 prompt。批量目录只含本批可选夹，默认夹不可作 Agent 目标。`stay`/`no_match` 不入队；确认页可改目标（含默认夹）。未配置 `OPENAI_API_KEY` 返回 503，人工「移动」不受影响。
+- **批量移动口径**：工作区当前页多选（翻页清空勾选），确认后逐条 `move` 入队并 `/run`；入队成功即 toast「已入队 N 条，开始同步」。
 - **定时导入口径**：`SCHEDULED_IMPORT_AT` + `TZ` 算 `nextAt`；`SCHEDULED_IMPORT_TOKEN` 保护 `POST /api/imports/scheduled`。该 POST 挂在 Basic Auth 之前，只认 Bearer；`GET /schedule` 与浏览器导入仍走 Basic。同步中心 `GET /api/sync-intents` 混排全量 `import_runs`（`target_folder_id` 为空）；`pending`/`conflict` 筛掉导入行。顶栏蓝色「重新导入」= 浏览器 `POST /api/imports`；⏱ 仅 hover 信息。
 - **稍后再看删除口径**：`PUT /api/watch-later/:itemId/remove` 只写 `watch_later_state.status = removed`，不改 `source_*`、不写 B 站；待处理列表仍只展示 `pending`。
 - **写接口真机口径（6.5）**：`folder/edit` 只下发 `media_id` / `title` / `intro` / `csrf` / `platform`，省略 `cover` 与 `privacy`。在测试收藏夹（`4833716718`）上实测改名后，`intro`、`attr`、`cover`、`media_count` 均未变化，说明省略这两个字段不会清空。仅对该夹验证过，其它收藏夹未覆盖。
