@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
     Alert,
     Button,
@@ -41,7 +41,8 @@ import type {
     WorkspaceViewItem
 } from '../../api/types'
 import { FolderProfileEditModal } from './FolderProfileEditModal'
-import { AgentBatchClassifyModal, type AgentBatchReviewRow } from './AgentBatchClassifyModal'
+import { AgentBatchClassifyModal } from './AgentBatchClassifyModal'
+import { listAgentMovableRows, type AgentBatchReviewRow } from './agentBatchRows'
 import { ItemSuggestionModal } from './ItemSuggestionModal'
 import { SelectTargetFolderModal } from './SelectTargetFolderModal'
 import { useWorkspaceView } from './useWorkspaceView'
@@ -293,8 +294,13 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
     const [batchMoving, setBatchMoving] = useState(false)
     const [agentClassifying, setAgentClassifying] = useState(false)
     const [agentBatch, setAgentBatch] = useState<AgentBatchClassifyResult | null>(null)
-    const [agentBatchOpen, setAgentBatchOpen] = useState(false)
     const [agentBatchConfirming, setAgentBatchConfirming] = useState(false)
+    const agentClassifyRequestRef = useRef(0)
+
+    const invalidateAgentClassify = () => {
+        agentClassifyRequestRef.current += 1
+        setAgentBatch(null)
+    }
     const [removeItem, setRemoveItem] = useState<WorkspaceViewItem | null>(null)
     const [removing, setRemoving] = useState(false)
     const [refreshingFolder, setRefreshingFolder] = useState(false)
@@ -339,6 +345,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
 
         setPage(1)
         setSelectedRowKeys([])
+        invalidateAgentClassify()
     }
 
     const handleMarkKeyFolder = async () => {
@@ -409,6 +416,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             return
         }
 
+        const requestId = ++agentClassifyRequestRef.current
         setAgentClassifying(true)
         try {
             const result = await generateItemSuggestionsBatch({
@@ -416,9 +424,14 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 contextContainerId: container.id,
                 contextType: 'folder'
             })
+            if (requestId !== agentClassifyRequestRef.current) {
+                return
+            }
             setAgentBatch(result)
-            setAgentBatchOpen(true)
         } catch (err) {
+            if (requestId !== agentClassifyRequestRef.current) {
+                return
+            }
             if (err instanceof ApiError) {
                 const payload = err.payload as { error?: string; message?: string }
                 if (payload?.error === 'llm_not_configured') {
@@ -428,7 +441,9 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             }
             message.error(err instanceof Error ? err.message : 'Agent 分类失败')
         } finally {
-            setAgentClassifying(false)
+            if (requestId === agentClassifyRequestRef.current) {
+                setAgentClassifying(false)
+            }
         }
     }
 
@@ -437,19 +452,19 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
             return
         }
 
-        const toMove = rows.filter(
-            (row) => row.outcome === 'folder' && row.targetFolderId && row.targetFolderId !== container.id
-        )
+        const toMove = listAgentMovableRows(rows, container.id)
 
         setAgentBatchConfirming(true)
         let queued = 0
+        let skippedNotInSource = 0
+        let failedTitle: string | null = null
         try {
             for (const row of toMove) {
-                await confirmItemDecision(row.itemId, {
-                    chosenFolderId: row.targetFolderId!,
-                    sourceSuggestionGroupId: row.suggestionGroupId
-                })
                 try {
+                    await confirmItemDecision(row.itemId, {
+                        chosenFolderId: row.targetFolderId!,
+                        sourceSuggestionGroupId: row.suggestionGroupId
+                    })
                     await createMoveIntent({
                         folderId: container.id,
                         targetFolderId: row.targetFolderId!,
@@ -457,31 +472,52 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                     })
                     queued += 1
                 } catch (err) {
-                    if (!isItemNotInSourceError(err)) {
-                        throw err
+                    if (isItemNotInSourceError(err)) {
+                        skippedNotInSource += 1
+                        continue
                     }
+                    failedTitle = row.itemTitle
+                    throw err
                 }
             }
-
-            setAgentBatchOpen(false)
+        } catch (err) {
+            const label = failedTitle
+            message.error(
+                label
+                    ? `「${label}」确认失败：${err instanceof Error ? err.message : '未知错误'}`
+                    : err instanceof Error
+                      ? err.message
+                      : '确认失败'
+            )
+            const unprocessed = toMove.length - queued - skippedNotInSource
+            if (queued > 0 && unprocessed > 0) {
+                message.warning(`已成功入队 ${queued} 条，另有 ${unprocessed} 条未处理，请重新勾选`)
+            }
+        } finally {
+            setAgentBatchConfirming(false)
             setAgentBatch(null)
             setSelectedRowKeys([])
-            setAgentBatchConfirming(false)
+        }
 
-            if (queued === 0) {
+        if (queued === 0) {
+            if (skippedNotInSource > 0) {
+                message.warning('所选视频已不在当前收藏夹')
+            } else if (toMove.length === 0) {
                 message.info('没有需要移动的视频')
-                reload()
-                return
             }
-
-            message.success(`已入队 ${queued} 条，开始同步`)
-            await triggerSyncRunWithFeedback({ onSucceeded: () => onSidebarReload() })
             reload()
             onSidebarReload()
-        } catch (err) {
-            message.error(err instanceof Error ? err.message : '确认失败')
-            setAgentBatchConfirming(false)
+            return
         }
+
+        if (skippedNotInSource > 0) {
+            message.warning(`${skippedNotInSource} 条已不在当前收藏夹，已跳过`)
+        }
+
+        message.success(`已入队 ${queued} 条，开始同步`)
+        await triggerSyncRunWithFeedback({ onSucceeded: () => onSidebarReload() })
+        reload()
+        onSidebarReload()
     }
 
     const handleMoveConfirm = async (targetFolderId: string) => {
@@ -926,12 +962,14 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     setKeyword('')
                                     setPage(1)
                                     setSelectedRowKeys([])
+                                    invalidateAgentClassify()
                                 }
                             }}
                             onSearch={(value) => {
                                 setKeyword(value.trim())
                                 setPage(1)
                                 setSelectedRowKeys([])
+                                invalidateAgentClassify()
                             }}
                         />
                     </Space>
@@ -966,7 +1004,10 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                     ? undefined
                                     : {
                                           selectedRowKeys,
-                                          onChange: (keys) => setSelectedRowKeys(keys.map(String))
+                                          onChange: (keys) => {
+                                              invalidateAgentClassify()
+                                              setSelectedRowKeys(keys.map(String))
+                                          }
                                       }
                             }
                             locale={{
@@ -989,6 +1030,7 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                                 onChange={(nextPage) => {
                                     setPage(nextPage)
                                     setSelectedRowKeys([])
+                                    invalidateAgentClassify()
                                 }}
                             />
                         )}
@@ -1089,15 +1131,17 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 onConfirm={handleMoveConfirm}
             />
 
-            <AgentBatchClassifyModal
-                open={agentBatchOpen}
-                batch={agentBatch}
-                folders={moveTargetFolders}
-                currentFolderId={container.type === 'folder' ? container.id : null}
-                confirming={agentBatchConfirming}
-                onClose={() => setAgentBatchOpen(false)}
-                onConfirm={(rows) => void handleAgentBatchConfirm(rows)}
-            />
+            {agentBatch ? (
+                <AgentBatchClassifyModal
+                    key={agentBatch.results.map((row) => row.itemId).join(',')}
+                    batch={agentBatch}
+                    folders={moveTargetFolders}
+                    currentFolderId={container.type === 'folder' ? container.id : null}
+                    confirming={agentBatchConfirming}
+                    onClose={() => setAgentBatch(null)}
+                    onConfirm={(rows) => void handleAgentBatchConfirm(rows)}
+                />
+            ) : null}
 
             <SelectTargetFolderModal
                 open={batchMoveOpen}

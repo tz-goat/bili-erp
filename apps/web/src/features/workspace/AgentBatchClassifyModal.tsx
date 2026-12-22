@@ -1,20 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Alert, Modal, Select, Table, Tag, Typography } from 'antd'
 
 import type { AgentBatchClassifyResult, AgentClassifyOutcome, SidebarItem } from '../../api/types'
 
-export type AgentBatchReviewRow = {
-    itemId: string
-    itemTitle: string
-    outcome: AgentClassifyOutcome
-    targetFolderId: string | null
-    reason: string
-    suggestionGroupId: string | null
-}
+import {
+    listAgentMovableRows,
+    toAgentBatchReviewRows,
+    type AgentBatchReviewRow
+} from './agentBatchRows'
+
+export type { AgentBatchReviewRow }
 
 type AgentBatchClassifyModalProps = {
-    open: boolean
-    batch: AgentBatchClassifyResult | null
+    batch: AgentBatchClassifyResult
     folders: SidebarItem[]
     currentFolderId: string | null
     confirming: boolean
@@ -29,9 +27,8 @@ const OUTCOME_LABEL: Record<AgentClassifyOutcome, string> = {
     no_result: '无结果'
 }
 
-/** Agent 批量分类确认：可改目标夹，留下与无匹配不入队。 */
+/** Agent 批量分类确认：可改目标夹，留下与无匹配不入队。由父级按 batch 条件挂载。 */
 export function AgentBatchClassifyModal({
-    open,
     batch,
     folders,
     currentFolderId,
@@ -39,34 +36,10 @@ export function AgentBatchClassifyModal({
     onClose,
     onConfirm
 }: AgentBatchClassifyModalProps) {
-    const [rows, setRows] = useState<AgentBatchReviewRow[]>([])
-
-    useEffect(() => {
-        if (!batch) {
-            setRows([])
-            return
-        }
-
-        setRows(
-            batch.results.map((row) => ({
-                itemId: row.itemId,
-                itemTitle: row.itemTitle,
-                outcome: row.outcome,
-                targetFolderId: row.targetFolderId,
-                reason: row.reason,
-                suggestionGroupId: row.suggestionGroupId
-            }))
-        )
-    }, [batch])
+    const [rows, setRows] = useState(() => toAgentBatchReviewRows(batch))
 
     const movableCount = useMemo(
-        () =>
-            rows.filter(
-                (row) =>
-                    row.outcome === 'folder' &&
-                    row.targetFolderId &&
-                    row.targetFolderId !== currentFolderId
-            ).length,
+        () => listAgentMovableRows(rows, currentFolderId).length,
         [rows, currentFolderId]
     )
 
@@ -82,7 +55,7 @@ export function AgentBatchClassifyModal({
     return (
         <Modal
             title="Agent 分类确认"
-            open={open}
+            open
             width={720}
             onCancel={confirming ? undefined : onClose}
             onOk={() => onConfirm(rows)}
