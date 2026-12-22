@@ -1,30 +1,39 @@
 import crypto from 'node:crypto'
 
+import { completeChatJson as defaultCompleteChatJson } from '../adapters/llm/deepseek.js'
 import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
 import { ENUMS, TABLES } from '../adapters/db/schema.js'
 import {
+    AGENT_CLASSIFY_OUTCOMES,
+    createAgentClassifyError,
+    INVALID_CLASSIFY_RESPONSE,
+    LLM_NOT_CONFIGURED,
+    LLM_REQUEST_FAILED
+} from '../domain/agent-classify.js'
+import { listAgentTargetFoldersForItem, isFolderIdAllowedForItem } from '../domain/agent-classify-policy.js'
+import { parseSingleClassifyPayload } from '../domain/agent-classify-parse.js'
+import { buildSingleUserPrompt, SINGLE_CLASSIFY_SYSTEM_PROMPT } from '../domain/agent-classify-prompt.js'
+import {
+    createSuggestionCandidate,
     createSuggestionResult,
     createSkippedSuggestionResult,
     DEFAULT_CANDIDATE_LIMIT,
     SUGGESTION_GENERATED_BY,
     SUGGESTION_SKIP_REASONS
 } from '../domain/suggestion.js'
-import { buildSuggestionCandidates } from '../domain/suggestion-policy.js'
 import { formatDateTime } from './format-datetime.js'
+import { findFolderTitleInCatalog, loadAgentClassifyCatalog } from './agent-classify-catalog.js'
 
 const SKIP_MESSAGES = {
     [SUGGESTION_SKIP_REASONS.itemNotFound]: '收藏项不存在，无法生成归位建议',
-    [SUGGESTION_SKIP_REASONS.noProfileCompleted]: '当前没有填写过收藏夹说明的关键收藏夹，无法生成归位建议',
-    [SUGGESTION_SKIP_REASONS.noCandidateMatched]: '已填写说明的收藏夹都没有命中关键词，暂无归位建议',
-    [SUGGESTION_SKIP_REASONS.alreadyInFolder]: '已在正确收藏夹，无需移动'
+    [SUGGESTION_SKIP_REASONS.noCandidateMatched]: '未找到合适收藏夹',
+    [SUGGESTION_SKIP_REASONS.alreadyInFolder]: '建议留在当前收藏夹'
 }
 
 /**
- * 按需为单条收藏项生成归位候选，并落一份新的建议分组。
- * 边界：这条路只读来源快照 + 本地增强数据，绝不调用 B 站，也不改动 item_decisions；
- * 用户点选候选属于 confirm-item-decision，与本用例职责分离。
+ * 按需为单条收藏项生成归位候选（Agent），并落一份新的建议分组。
  */
-export async function suggestItemTarget({ itemId, payload } = {}) {
+export async function suggestItemTarget({ itemId, payload, completeChatJson = defaultCompleteChatJson } = {}) {
     migrateDatabase()
 
     const database = getDatabase()
@@ -36,29 +45,65 @@ export async function suggestItemTarget({ itemId, payload } = {}) {
         return createSkippedResult({ itemId, generatedAt, reason: SUGGESTION_SKIP_REASONS.itemNotFound })
     }
 
-    const profiles = listCompletedProfiles(database)
-    if (profiles.length === 0) {
-        return createSkippedResult({ itemId, generatedAt, reason: SUGGESTION_SKIP_REASONS.noProfileCompleted })
+    const catalog = loadAgentClassifyCatalog(database)
+    const excludeFolderId = context.contextType === 'folder' ? context.contextFolderId : null
+    const eligibleFolders = listAgentTargetFoldersForItem({ catalog, item, excludeFolderId })
+
+    const contextFolderTitle = excludeFolderId ? findFolderTitleInCatalog(catalog, excludeFolderId) : ''
+    const userPrompt = buildSingleUserPrompt({
+        item,
+        contextFolderId: excludeFolderId,
+        contextFolderTitle,
+        eligibleFolders
+    })
+
+    let parsed
+    try {
+        const rawJson = await completeChatJson({ system: SINGLE_CLASSIFY_SYSTEM_PROMPT, user: userPrompt })
+        parsed = parseSingleClassifyPayload(rawJson)
+    } catch (error) {
+        return mapLlmError(error)
     }
 
-    const excludeFolderId = context.contextType === 'folder' ? context.contextFolderId : null
-    const scoringProfiles = excludeFolderId
-        ? profiles.filter((profile) => profile.folderId !== excludeFolderId)
-        : profiles
-    const candidates = buildSuggestionCandidates({ item, profiles: scoringProfiles, limit: context.limit })
-    if (candidates.length === 0) {
-        const currentProfile = excludeFolderId
-            ? profiles.find((profile) => profile.folderId === excludeFolderId)
-            : null
-        const alreadyInFolder = currentProfile
-            ? buildSuggestionCandidates({ item, profiles: [currentProfile], limit: 1 }).length > 0
-            : false
+    if (parsed.outcome === AGENT_CLASSIFY_OUTCOMES.stay) {
         return createSkippedResult({
             itemId,
             generatedAt,
-            reason: alreadyInFolder
-                ? SUGGESTION_SKIP_REASONS.alreadyInFolder
-                : SUGGESTION_SKIP_REASONS.noCandidateMatched
+            reason: SUGGESTION_SKIP_REASONS.alreadyInFolder
+        })
+    }
+
+    if (parsed.outcome === AGENT_CLASSIFY_OUTCOMES.noMatch || eligibleFolders.length === 0) {
+        return createSkippedResult({
+            itemId,
+            generatedAt,
+            reason: SUGGESTION_SKIP_REASONS.noCandidateMatched
+        })
+    }
+
+    const candidates = parsed.candidates
+        .filter((entry) =>
+            isFolderIdAllowedForItem({
+                folderId: entry.folderId,
+                catalog,
+                item,
+                excludeFolderId
+            }))
+        .slice(0, context.limit)
+        .map((entry, index) =>
+            createSuggestionCandidate({
+                folderId: entry.folderId,
+                folderTitle: findFolderTitleInCatalog(catalog, entry.folderId),
+                rank: index + 1,
+                reason: entry.reason || 'Agent 推荐',
+                evidenceTags: entry.evidenceTags
+            }))
+
+    if (candidates.length === 0) {
+        return createSkippedResult({
+            itemId,
+            generatedAt,
+            reason: SUGGESTION_SKIP_REASONS.noCandidateMatched
         })
     }
 
@@ -75,16 +120,12 @@ export async function suggestItemTarget({ itemId, payload } = {}) {
         itemId,
         suggestionGroupId,
         generatedAt: formatDateTime(generatedAt),
-        generatedBy: SUGGESTION_GENERATED_BY.rules,
+        generatedBy: SUGGESTION_GENERATED_BY.ai,
         candidates,
         skipped: null
     })
 }
 
-/**
- * contextContainerId 记录触发来源。收藏夹上下文里它也是候选排除项：
- * 当前夹不再作为移动目标。不存在就退化成 null，不让 FK 约束把整次建议打挂。
- */
 function normalizeContext(database, payload) {
     const body = payload ?? {}
     const contextType = ENUMS.suggestionContextType.includes(body.contextType)
@@ -103,7 +144,21 @@ function createSkippedResult({ itemId, generatedAt, reason }) {
     return createSkippedSuggestionResult(reason, SKIP_MESSAGES[reason], {
         itemId,
         generatedAt: formatDateTime(generatedAt),
-        generatedBy: SUGGESTION_GENERATED_BY.rules
+        generatedBy: SUGGESTION_GENERATED_BY.ai
+    })
+}
+
+function mapLlmError(error) {
+    if (error?.code === 'llm_not_configured') {
+        return createAgentClassifyError(LLM_NOT_CONFIGURED)
+    }
+
+    if (error?.code === 'invalid_classify_response') {
+        return createAgentClassifyError(INVALID_CLASSIFY_RESPONSE, { message: error.message })
+    }
+
+    return createAgentClassifyError(LLM_REQUEST_FAILED, {
+        message: error instanceof Error ? error.message : 'unknown'
     })
 }
 
@@ -128,31 +183,6 @@ function findFolderId(database, folderId) {
     return row?.id || null
 }
 
-/**
- * 只有「已被标为关键收藏夹且说明已进入完成态」的收藏夹才参与建议，
- * 这也是 no_profile_completed 这个原因码的业务来源。
- */
-function listCompletedProfiles(database) {
-    return database.prepare(`
-        SELECT
-            p.folder_id,
-            f.title AS folder_title,
-            p.include_topics,
-            p.exclude_topics
-        FROM ${TABLES.folderProfiles} AS p
-        JOIN ${TABLES.sourceFolders} AS f ON f.id = p.folder_id
-        JOIN ${TABLES.keyFolders} AS k ON k.folder_id = p.folder_id
-        WHERE p.completed_at IS NOT NULL
-        ORDER BY f.sort_order ASC, f.id ASC
-    `).all().map((row) => ({
-        folderId: row.folder_id,
-        folderTitle: row.folder_title,
-        includeTopics: row.include_topics || '',
-        excludeTopics: row.exclude_topics || ''
-    }))
-}
-
-/** 一组候选在同一个事务里写入，避免中途失败留下只有一半候选的分组。 */
 function persistCandidates(database, { suggestionGroupId, itemId, context, candidates, generatedAt }) {
     withTransaction((transaction) => {
         const insertStatement = transaction.prepare(`
@@ -182,7 +212,7 @@ function persistCandidates(database, { suggestionGroupId, itemId, context, candi
                 candidate.rank,
                 candidate.reason,
                 JSON.stringify(candidate.evidenceTags),
-                SUGGESTION_GENERATED_BY.rules,
+                SUGGESTION_GENERATED_BY.ai,
                 generatedAt
             )
         }
