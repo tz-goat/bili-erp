@@ -165,7 +165,27 @@ export type SuggestionCandidate = {
 }
 
 export type SuggestionSkipReason =
-    'item_not_found' | 'no_profile_completed' | 'no_candidate_matched' | 'already_in_folder'
+    | 'item_not_found'
+    | 'no_profile_completed'
+    | 'no_candidate_matched'
+    | 'already_in_folder'
+
+export type AgentClassifyOutcome = 'folder' | 'stay' | 'no_match' | 'no_result'
+
+export type AgentBatchClassifyResult = {
+    generatedAt: string | null
+    generatedBy: 'ai'
+    contextFolderId: string | null
+    results: Array<{
+        itemId: string
+        itemTitle: string
+        outcome: AgentClassifyOutcome
+        targetFolderId: string | null
+        targetFolderTitle: string | null
+        reason: string
+        suggestionGroupId: string | null
+    }>
+}
 
 /** 按需生成建议的完整结果；skipped 非空时 candidates 为空。 */
 export type SuggestionResult = {
