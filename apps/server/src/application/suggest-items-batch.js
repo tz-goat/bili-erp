@@ -7,9 +7,7 @@ import {
     AGENT_BATCH_ITEM_LIMIT,
     AGENT_CLASSIFY_OUTCOMES,
     createAgentClassifyError,
-    INVALID_CLASSIFY_RESPONSE,
-    LLM_NOT_CONFIGURED,
-    LLM_REQUEST_FAILED
+    mapAgentClassifyLlmError
 } from '../domain/agent-classify.js'
 import { isFolderIdAllowedForItem, listAgentTargetFoldersForItem } from '../domain/agent-classify-policy.js'
 import { parseBatchClassifyPayload } from '../domain/agent-classify-parse.js'
@@ -27,17 +25,22 @@ export async function suggestItemsBatch({ payload, completeChatJson = defaultCom
     const database = getDatabase()
     const generatedAt = new Date().toISOString()
     const context = normalizeContext(database, payload)
-    const itemIds = normalizeItemIds(payload?.itemIds)
-
-    if (itemIds.length === 0) {
+    const rawItemIds = payload?.itemIds
+    if (!Array.isArray(rawItemIds)) {
         return createAgentClassifyError('invalid_batch_payload', { message: 'itemIds 不能为空' })
     }
 
-    if (itemIds.length > AGENT_BATCH_ITEM_LIMIT) {
+    if (rawItemIds.length > AGENT_BATCH_ITEM_LIMIT) {
         return createAgentClassifyError('batch_limit_exceeded', {
             message: `一次最多 ${AGENT_BATCH_ITEM_LIMIT} 条`,
             limit: AGENT_BATCH_ITEM_LIMIT
         })
+    }
+
+    const itemIds = normalizeItemIds(rawItemIds)
+
+    if (itemIds.length === 0) {
+        return createAgentClassifyError('invalid_batch_payload', { message: 'itemIds 不能为空' })
     }
 
     const items = findItems(database, itemIds)
@@ -69,7 +72,7 @@ export async function suggestItemsBatch({ payload, completeChatJson = defaultCom
         const rawJson = await completeChatJson({ system: BATCH_CLASSIFY_SYSTEM_PROMPT, user: userPrompt })
         rawResults = parseBatchClassifyPayload(rawJson)
     } catch (error) {
-        return mapLlmError(error)
+        return mapAgentClassifyLlmError(error)
     }
 
     const byItemId = new Map(rawResults.filter((row) => row.itemId).map((row) => [row.itemId, row]))
@@ -242,20 +245,6 @@ function persistSingleCandidate(database, { suggestionGroupId, itemId, context, 
             SUGGESTION_GENERATED_BY.ai,
             generatedAt
         )
-    })
-}
-
-function mapLlmError(error) {
-    if (error?.code === 'llm_not_configured') {
-        return createAgentClassifyError(LLM_NOT_CONFIGURED)
-    }
-
-    if (error?.code === 'invalid_classify_response') {
-        return createAgentClassifyError(INVALID_CLASSIFY_RESPONSE, { message: error.message })
-    }
-
-    return createAgentClassifyError(LLM_REQUEST_FAILED, {
-        message: error instanceof Error ? error.message : 'unknown'
     })
 }
 

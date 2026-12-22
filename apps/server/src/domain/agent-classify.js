@@ -23,9 +23,23 @@ export const INVALID_CLASSIFY_RESPONSE = 'invalid_classify_response'
 
 /** B 站默认收藏夹 attr = 0；Agent 不得将其作为移动目标。 */
 export function isDefaultSourceFolder(folder) {
-    return Number(folder?.attr) === 0
+    return folder?.attr === 0
 }
 
 export function createAgentClassifyError(code, overrides = {}) {
     return { error: code, ...overrides }
+}
+
+export function mapAgentClassifyLlmError(error) {
+    if (error?.code === 'llm_not_configured') {
+        return createAgentClassifyError(LLM_NOT_CONFIGURED)
+    }
+
+    if (error?.code === 'invalid_classify_response' || error?.code === 'invalid_draft_response') {
+        return createAgentClassifyError(INVALID_CLASSIFY_RESPONSE, { message: error.message })
+    }
+
+    return createAgentClassifyError(LLM_REQUEST_FAILED, {
+        message: error instanceof Error ? error.message : 'unknown'
+    })
 }

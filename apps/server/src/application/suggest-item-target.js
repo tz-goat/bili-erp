@@ -5,10 +5,7 @@ import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sq
 import { ENUMS, TABLES } from '../adapters/db/schema.js'
 import {
     AGENT_CLASSIFY_OUTCOMES,
-    createAgentClassifyError,
-    INVALID_CLASSIFY_RESPONSE,
-    LLM_NOT_CONFIGURED,
-    LLM_REQUEST_FAILED
+    mapAgentClassifyLlmError
 } from '../domain/agent-classify.js'
 import { listAgentTargetFoldersForItem, isFolderIdAllowedForItem } from '../domain/agent-classify-policy.js'
 import { parseSingleClassifyPayload } from '../domain/agent-classify-parse.js'
@@ -62,7 +59,19 @@ export async function suggestItemTarget({ itemId, payload, completeChatJson = de
         const rawJson = await completeChatJson({ system: SINGLE_CLASSIFY_SYSTEM_PROMPT, user: userPrompt })
         parsed = parseSingleClassifyPayload(rawJson)
     } catch (error) {
-        return mapLlmError(error)
+        return mapAgentClassifyLlmError(error)
+    }
+
+    if (
+        excludeFolderId &&
+        parsed.candidates.length > 0 &&
+        parsed.candidates.every((entry) => entry.folderId === excludeFolderId)
+    ) {
+        return createSkippedResult({
+            itemId,
+            generatedAt,
+            reason: SUGGESTION_SKIP_REASONS.alreadyInFolder
+        })
     }
 
     if (parsed.outcome === AGENT_CLASSIFY_OUTCOMES.stay) {
@@ -131,7 +140,8 @@ function normalizeContext(database, payload) {
     const contextType = ENUMS.suggestionContextType.includes(body.contextType)
         ? body.contextType
         : ENUMS.suggestionContextType[0]
-    const limit = Number.isInteger(body.limit) && body.limit > 0 ? body.limit : DEFAULT_CANDIDATE_LIMIT
+    const requestedLimit = Number.isInteger(body.limit) && body.limit > 0 ? body.limit : DEFAULT_CANDIDATE_LIMIT
+    const limit = Math.min(requestedLimit, DEFAULT_CANDIDATE_LIMIT)
 
     return {
         contextType,
@@ -145,20 +155,6 @@ function createSkippedResult({ itemId, generatedAt, reason }) {
         itemId,
         generatedAt: formatDateTime(generatedAt),
         generatedBy: SUGGESTION_GENERATED_BY.ai
-    })
-}
-
-function mapLlmError(error) {
-    if (error?.code === 'llm_not_configured') {
-        return createAgentClassifyError(LLM_NOT_CONFIGURED)
-    }
-
-    if (error?.code === 'invalid_classify_response') {
-        return createAgentClassifyError(INVALID_CLASSIFY_RESPONSE, { message: error.message })
-    }
-
-    return createAgentClassifyError(LLM_REQUEST_FAILED, {
-        message: error instanceof Error ? error.message : 'unknown'
     })
 }
 

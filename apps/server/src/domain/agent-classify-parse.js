@@ -35,8 +35,13 @@ export function parseSingleClassifyPayload(rawJson) {
         return { outcome, candidates: [] }
     }
 
-    const rawCandidates = Array.isArray(parsed.candidates) ? parsed.candidates : []
-    const candidates = rawCandidates
+    if (!Array.isArray(parsed.candidates)) {
+        const error = new Error('missing_candidates')
+        error.code = 'invalid_classify_response'
+        throw error
+    }
+
+    const candidates = parsed.candidates
         .map((entry) => ({
             folderId: typeof entry?.folderId === 'string' ? entry.folderId.trim() : '',
             reason: typeof entry?.reason === 'string' ? entry.reason.trim() : '',
@@ -44,12 +49,10 @@ export function parseSingleClassifyPayload(rawJson) {
         }))
         .filter((entry) => entry.folderId !== '')
 
-    if (candidates.length === 0 && outcome === AGENT_CLASSIFY_OUTCOMES.noMatch) {
-        return { outcome: AGENT_CLASSIFY_OUTCOMES.noMatch, candidates: [] }
-    }
-
-    if (candidates.length === 0 && outcome === AGENT_CLASSIFY_OUTCOMES.stay) {
-        return { outcome: AGENT_CLASSIFY_OUTCOMES.stay, candidates: [] }
+    if (candidates.length === 0) {
+        const error = new Error('empty_candidates')
+        error.code = 'invalid_classify_response'
+        throw error
     }
 
     return { outcome: AGENT_CLASSIFY_OUTCOMES.folder, candidates }

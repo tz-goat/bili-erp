@@ -46,6 +46,17 @@ describe('loadAgentClassifyCatalog', () => {
         assert.equal(allowed.some((folder) => folder.folderId === gameFolder), false)
     })
 
+    test('attr 为 null 时仍可作为 Agent 目标', () => {
+        const nullableFolderId = seedFolder({ sourceFolderId: '9', title: '未知属性', attr: null })
+        seedFolder({ sourceFolderId: '0', title: '默认', attr: 0 })
+        const item = { id: 'item_x', title: 'x', intro: '' }
+
+        const catalog = loadAgentClassifyCatalog()
+        const allowed = listAgentTargetFoldersForItem({ catalog, item })
+
+        assert.ok(allowed.some((folder) => folder.folderId === nullableFolderId))
+    })
+
     test('样本跳过已失效视频，保留更早的有效标题', () => {
         const folderId = seedFolder({ sourceFolderId: '3', title: '吃吃吃' })
         const deadId = insertItem({ sourceVideoId: 'dead', title: '已失效视频' })

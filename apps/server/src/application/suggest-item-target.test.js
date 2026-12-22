@@ -117,6 +117,80 @@ describe('suggestItemTarget (agent)', () => {
 
         assert.equal(result.skipped.reason, 'already_in_folder')
     })
+
+    test('空 LLM JSON 返回 invalid_classify_response', async () => {
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: 'x' })
+        seedFolder({ sourceFolderId: '888', title: '甲' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: {},
+            completeChatJson: async () => '{}'
+        })
+
+        assert.equal(result.error, 'invalid_classify_response')
+        assert.equal(countSuggestionRows(), 0)
+    })
+
+    test('仅命中当前夹返回 already_in_folder', async () => {
+        const currentFolderId = seedFolder({ sourceFolderId: '100', title: '当前夹' })
+        seedFolder({ sourceFolderId: '200', title: '其他' })
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: '视频' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: { contextContainerId: currentFolderId, contextType: 'folder' },
+            completeChatJson: async () =>
+                JSON.stringify({
+                    outcome: 'folder',
+                    candidates: [{ folderId: currentFolderId, reason: '留在当前', evidenceTags: [] }]
+                })
+        })
+
+        assert.equal(result.skipped.reason, 'already_in_folder')
+        assert.equal(countSuggestionRows(), 0)
+    })
+
+    test('limit 超过 3 只落库 3 条', async () => {
+        const folders = ['a', 'b', 'c', 'd'].map((key, index) =>
+            seedFolder({ sourceFolderId: String(index + 1), title: key })
+        )
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: 'x' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: { limit: 4 },
+            completeChatJson: async () =>
+                JSON.stringify({
+                    outcome: 'folder',
+                    candidates: folders.map((folderId, index) => ({
+                        folderId,
+                        reason: `r${index}`,
+                        evidenceTags: []
+                    }))
+                })
+        })
+
+        assert.equal(result.candidates.length, 3)
+        assert.equal(countSuggestionRows(), 3)
+    })
+
+    test('invalid_draft_response 映射为 invalid_classify_response', async () => {
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: 'x' })
+        seedFolder({ sourceFolderId: '888', title: '甲' })
+
+        const result = await suggestItemTarget({
+            itemId,
+            payload: {},
+            completeChatJson: async () => {
+                const error = new Error('empty_llm_response')
+                error.code = 'invalid_draft_response'
+                throw error
+            }
+        })
+
+        assert.equal(result.error, 'invalid_classify_response')
+    })
 })
 
 function seedFolder({ sourceFolderId, title, attr = 1 }) {

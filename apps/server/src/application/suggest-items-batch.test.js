@@ -29,6 +29,18 @@ describe('suggestItemsBatch', () => {
         assert.equal(result.error, 'batch_limit_exceeded')
     })
 
+    test('去重前按原始数组长度计上限', async () => {
+        const itemId = insertItem({ sourceVideoId: 'BV1', title: 'a' })
+        const ids = Array.from({ length: AGENT_BATCH_ITEM_LIMIT + 1 }, () => itemId)
+
+        const result = await suggestItemsBatch({
+            payload: { itemIds: ids },
+            completeChatJson: async () => '{"results":[]}'
+        })
+
+        assert.equal(result.error, 'batch_limit_exceeded')
+    })
+
     test('坏 JSON 整批失败', async () => {
         const itemId = insertItem({ sourceVideoId: 'BV1', title: 'a' })
         seedFolder({ sourceFolderId: '1', title: '甲' })
