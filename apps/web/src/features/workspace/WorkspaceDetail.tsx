@@ -726,6 +726,8 @@ export function WorkspaceDetail({ container, keyFolderIds, transferFolders, onSi
                 message.success(`刷新完成，共 ${result.itemCount} 条收藏项`)
             } else if (result.outcome === 'ok_empty') {
                 message.info('刷新完成：当前为空收藏夹')
+            } else if (result.outcome === 'gone') {
+                message.info(result.errorMessage ?? '收藏夹已在 B 站删除')
             } else {
                 message.error(result.errorMessage ?? '刷新失败，本地快照未改动')
             }
