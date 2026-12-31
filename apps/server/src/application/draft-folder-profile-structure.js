@@ -122,7 +122,9 @@ function listFolderItemSamples(database, folderId, limit) {
 }
 
 function folderExists(database, folderId) {
-    return Boolean(database.prepare(`SELECT 1 AS found FROM ${TABLES.sourceFolders} WHERE id = ?`).get(folderId))
+    return Boolean(database.prepare(`
+        SELECT 1 AS found FROM ${TABLES.sourceFolders} WHERE id = ? AND is_active = 1
+    `).get(folderId))
 }
 
 function isKeyFolder(database, folderId) {
@@ -130,6 +132,8 @@ function isKeyFolder(database, folderId) {
 }
 
 function findFolderTitle(database, folderId) {
-    const row = database.prepare(`SELECT title FROM ${TABLES.sourceFolders} WHERE id = ?`).get(folderId)
+    const row = database.prepare(`
+        SELECT title FROM ${TABLES.sourceFolders} WHERE id = ? AND is_active = 1
+    `).get(folderId)
     return row?.title || ''
 }

@@ -145,7 +145,7 @@ function findFolder(database, folderId) {
     }
 
     return database.prepare(`
-        SELECT id, title FROM ${TABLES.sourceFolders} WHERE id = ?
+        SELECT id, title FROM ${TABLES.sourceFolders} WHERE id = ? AND is_active = 1
     `).get(folderId) || null
 }
 

@@ -55,7 +55,11 @@ export async function setKeyFolders({ folderIds, mid = DEFAULT_BILI_MID } = {}) 
 }
 
 function countSourceFolders(database, mid) {
-    const row = database.prepare(`SELECT COUNT(*) AS count FROM ${TABLES.sourceFolders} WHERE source_mid = ?`).get(mid)
+    const row = database.prepare(`
+        SELECT COUNT(*) AS count
+        FROM ${TABLES.sourceFolders}
+        WHERE source_mid = ? AND is_active = 1
+    `).get(mid)
     return Number(row?.count) || 0
 }
 
@@ -94,7 +98,7 @@ function listExistingFolderIds(database, mid, folderIds) {
     const placeholders = folderIds.map(() => '?').join(', ')
     const rows = database.prepare(`
         SELECT id FROM ${TABLES.sourceFolders}
-        WHERE source_mid = ? AND id IN (${placeholders})
+        WHERE source_mid = ? AND is_active = 1 AND id IN (${placeholders})
     `).all(mid, ...folderIds)
 
     return new Set(rows.map((row) => row.id))

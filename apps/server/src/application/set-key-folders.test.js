@@ -19,6 +19,19 @@ after(() => {
 })
 
 describe('setKeyFolders', () => {
+    test('失效收藏夹不能勾选为关键收藏夹', async () => {
+        const folderId = insertFolder('999', '已删夹')
+        getDatabase().prepare(`
+            UPDATE ${TABLES.sourceFolders} SET is_active = 0 WHERE id = ?
+        `).run(folderId)
+
+        const activeId = insertFolder('888', '仍有效')
+        const result = await setKeyFolders({ folderIds: [folderId, activeId], mid: MID })
+
+        assert.ok(result.error)
+        assert.equal(getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${TABLES.keyFolders}`).get().n, 0)
+    })
+
     test('空数组拒绝且不改已有关键标记', async () => {
         const folderId = insertFolder('888', '前端工程')
         getDatabase().prepare(`

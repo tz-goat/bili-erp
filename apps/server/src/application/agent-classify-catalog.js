@@ -17,6 +17,7 @@ export function loadAgentClassifyCatalog(database = getDatabase()) {
         FROM ${TABLES.sourceFolders} AS f
         LEFT JOIN ${TABLES.keyFolders} AS k ON k.folder_id = f.id
         LEFT JOIN ${TABLES.folderProfiles} AS p ON p.folder_id = f.id
+        WHERE f.is_active = 1
         ORDER BY f.sort_order ASC, f.id ASC
     `).all()
 

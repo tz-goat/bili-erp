@@ -214,7 +214,9 @@ function findFolderId(database, folderId) {
         return null
     }
 
-    const row = database.prepare(`SELECT id FROM ${TABLES.sourceFolders} WHERE id = ?`).get(folderId.trim())
+    const row = database.prepare(`
+        SELECT id FROM ${TABLES.sourceFolders} WHERE id = ? AND is_active = 1
+    `).get(folderId.trim())
     return row?.id || null
 }
 
