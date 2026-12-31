@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 
+import { isUpstreamContentMissingError } from '../adapters/bili/client.js'
 import { fetchAllFolderItems, fetchCreatedFolders, fetchFolderInfo } from '../adapters/bili/folders.js'
 import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { isThrottledBiliError } from '../adapters/bili/request-pacing.js'
@@ -31,7 +32,13 @@ const runningImports = new Map()
 /**
  * 启动一次导入 run。scope 决定本轮拉收藏夹、稍后再看，或两者都拉。
  */
-export async function startImport({ mid, scope = DEFAULT_IMPORT_SCOPE }) {
+export async function startImport({
+    mid,
+    scope = DEFAULT_IMPORT_SCOPE,
+    fetchCreatedFolders: fetchCreatedFoldersFn,
+    fetchFolderMedias,
+    fetchWatchLaterList: fetchWatchLaterListFn
+} = {}) {
     const normalizedScope = typeof scope === 'string' && scope.trim()
         ? scope.trim()
         : DEFAULT_IMPORT_SCOPE
@@ -73,7 +80,14 @@ export async function startImport({ mid, scope = DEFAULT_IMPORT_SCOPE }) {
         startedAt
     })
 
-    const runningPromise = executeImportRun({ runId, mid, scope: normalizedScope })
+    const runningPromise = executeImportRun({
+        runId,
+        mid,
+        scope: normalizedScope,
+        fetchCreatedFoldersFn,
+        fetchFolderMedias,
+        fetchWatchLaterListFn
+    })
     runningImports.set(runId, { runId, mid, promise: runningPromise })
 
     runningPromise.finally(() => {
@@ -182,6 +196,35 @@ export async function refreshSingleFolder({
     try {
         folder = await fetchFolderInfoFn(folderRow.source_folder_id)
     } catch (error) {
+        if (isUpstreamContentMissingError(error)) {
+            const finishedAt = nowIsoString()
+            const goneMessage = '收藏夹已在 B 站删除，本地已标记失效'
+
+            withTransaction((database) => {
+                markSourceFolderInactive(database, { folderId, updatedAt: finishedAt })
+            })
+
+            finalizeSingleFolderRefreshRun({
+                runId,
+                folderId,
+                itemCount: 0,
+                finishedAt,
+                softInactivate: false,
+                errorMessage: null
+            })
+            reconcilePendingIntents({ folderId })
+
+            return createFolderRefreshResult({
+                runId,
+                folderId,
+                outcome: FOLDER_REFRESH_OUTCOME.gone,
+                itemCount: 0,
+                startedAt,
+                finishedAt,
+                errorMessage: goneMessage
+            })
+        }
+
         const errorMessage = describeRefreshFailure(error)
         const failedAt = nowIsoString()
 
@@ -311,7 +354,14 @@ export async function getLatestImportRun(mid) {
  * - all：先收藏夹再稍后再看，同一 run 收口
  * 限流仍整轮 failed；单夹 / toview 普通失败不软失效对应来源。
  */
-async function executeImportRun({ runId, mid, scope }) {
+async function executeImportRun({
+    runId,
+    mid,
+    scope,
+    fetchCreatedFoldersFn = fetchCreatedFolders,
+    fetchFolderMedias,
+    fetchWatchLaterListFn = fetchWatchLaterList
+}) {
     const throttle = { aborted: false, authAborted: false, message: null }
     const includeFolders = scope === IMPORT_SCOPE.folders || scope === IMPORT_SCOPE.all
     const includeWatchLater = scope === IMPORT_SCOPE.watchLater || scope === IMPORT_SCOPE.all
@@ -326,7 +376,8 @@ async function executeImportRun({ runId, mid, scope }) {
         let softInactivateWatchLater = false
 
         if (includeFolders) {
-            const folders = await fetchCreatedFolders(mid)
+            const folders = await fetchCreatedFoldersFn(mid)
+            const fetchMedias = fetchFolderMedias || fetchImportableFolderItems
             const folderResults = await mapWithConcurrencyLimit(folders, {
                 concurrency: IMPORT_FOLDER_CONCURRENCY,
                 worker: async (folder, folderIndex) => {
@@ -335,7 +386,14 @@ async function executeImportRun({ runId, mid, scope }) {
                         return { folderId: createFolderId(folder.id), importedRelationCount: 0, warning: null }
                     }
 
-                    return importFolderSnapshot({ runId, mid, folder, sortOrder: folderIndex, throttle })
+                    return importFolderSnapshot({
+                        runId,
+                        mid,
+                        folder,
+                        sortOrder: folderIndex,
+                        throttle,
+                        fetchFolderMedias: fetchMedias
+                    })
                 }
             })
 
@@ -352,7 +410,11 @@ async function executeImportRun({ runId, mid, scope }) {
         }
 
         if (includeWatchLater) {
-            const watchLaterResult = await importWatchLaterSnapshot({ runId, throttle })
+            const watchLaterResult = await importWatchLaterSnapshot({
+                runId,
+                throttle,
+                fetchWatchLaterListFn
+            })
 
             if (throttle.aborted) {
                 finalizeAbortedImportRun({ runId, throttle })
@@ -465,9 +527,9 @@ async function importFolderSnapshot({ runId, mid, folder, sortOrder, throttle, f
 /**
  * 稍后再看整池一次拉完。失败策略对齐单夹：普通错误记 warning 且本轮不软失效；限流中止整轮。
  */
-async function importWatchLaterSnapshot({ runId, throttle }) {
+async function importWatchLaterSnapshot({ runId, throttle, fetchWatchLaterListFn = fetchWatchLaterList }) {
     try {
-        const { list } = await fetchWatchLaterList()
+        const { list } = await fetchWatchLaterListFn()
         const medias = list
             .map(mapToviewEntryToMedia)
             .filter((media) => media?.id !== undefined && media?.id !== null)
@@ -566,6 +628,20 @@ function finalizeCompletedRun({
                 AND is_active = 1
                 ${excludeFailedFoldersSql}
             `).run(finishedAt, mid, runId, ...failedFolderIds)
+
+            database.prepare(`
+                UPDATE ${TABLES.sourceFolders}
+                SET
+                    is_active = 0,
+                    updated_at = $updatedAt
+                WHERE source_mid = $sourceMid
+                  AND COALESCE(latest_import_run_id, '') != $runId
+                  AND is_active = 1
+            `).run({
+                updatedAt: finishedAt,
+                sourceMid: mid,
+                runId
+            })
         }
 
         if (softInactivateWatchLater) {
@@ -693,6 +769,7 @@ function upsertFolder(database, { runId, mid, folder, sortOrder }) {
             attr,
             sort_order,
             latest_import_run_id,
+            is_active,
             raw_json,
             created_at,
             updated_at
@@ -706,6 +783,7 @@ function upsertFolder(database, { runId, mid, folder, sortOrder }) {
             $attr,
             $sortOrder,
             $latestImportRunId,
+            1,
             $rawJson,
             $createdAt,
             $updatedAt
@@ -719,6 +797,7 @@ function upsertFolder(database, { runId, mid, folder, sortOrder }) {
             attr = excluded.attr,
             sort_order = excluded.sort_order,
             latest_import_run_id = excluded.latest_import_run_id,
+            is_active = 1,
             raw_json = excluded.raw_json,
             updated_at = excluded.updated_at
     `).run({
@@ -895,6 +974,20 @@ function upsertWatchLaterItem(database, { runId, media }) {
         createdAt: now,
         updatedAt: now
     })
+}
+
+function markSourceFolderInactive(database, { folderId, updatedAt }) {
+    database.prepare(`
+        UPDATE ${TABLES.sourceFolders}
+        SET is_active = 0, updated_at = $updatedAt
+        WHERE id = $folderId
+    `).run({ folderId, updatedAt })
+
+    database.prepare(`
+        UPDATE ${TABLES.sourceFolderItems}
+        SET is_active = 0, updated_at = $updatedAt
+        WHERE folder_id = $folderId AND is_active = 1
+    `).run({ folderId, updatedAt })
 }
 
 function findRunningImportByMid(mid) {

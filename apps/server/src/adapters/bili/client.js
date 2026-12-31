@@ -83,3 +83,11 @@ async function requestBiliJson(url) {
 
     return body
 }
+
+/** B 站业务码：资源不存在（已删除收藏夹 / 视频等）。 */
+export const BILI_CONTENT_MISSING_CODE = 11010
+
+export function isUpstreamContentMissingError(error) {
+    const message = error?.message
+    return typeof message === 'string' && message.includes(`code=${BILI_CONTENT_MISSING_CODE}`)
+}
