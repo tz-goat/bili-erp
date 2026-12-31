@@ -3,7 +3,7 @@
 > 这份文档只回答一个问题：**现在做到哪了**。
 > 计划与边界看 [project-plan.md](file:///Users/dateng/pl-dashboard-2610/docs/project-plan.md)。
 > 来源同步与整理边界看 [source-sync-and-organization-boundary.md](file:///Users/dateng/pl-dashboard-2610/docs/source-sync-and-organization-boundary.md)，写回与双向同步看 [two-way-sync-design.md](file:///Users/dateng/pl-dashboard-2610/docs/two-way-sync-design.md)。
-> 最后更新：2026-12-21
+> 最后更新：2026-12-25
 
 ## 0. 怎么用
 
@@ -136,6 +136,7 @@
 - `domain/` 下现有 8 个文件**只有契约常量，没有业务逻辑**，所以不计入「后端完成」
 - 旧原型 [app.js](file:///Users/dateng/pl-dashboard-2610/app.js) 作为回退基线保留，不计入新架构进度
 - 「契约已定」只代表接口形状确定，不代表任何可运行能力
+- **收藏夹软失效**：`source_folders.is_active`；全量导入成功收口时，本轮 `list-all` 未再见到的夹标失效；单夹刷新遇 `11010` 返回 `gone` 并标失效；左栏与整理读路径只读 `is_active = 1`
 - **左栏排序**：已实证平台顺序会变（新建收藏夹会插到第 2 位），因此补了 `source_folders.sort_order`，导入时记录平台返回下标，左栏据此排序
 - **单夹失败的软失效例外**：本轮拉取失败的收藏夹不参与软失效，避免一次网络抖动把整夹内容清空
 - **上游限流即中止**：`resource/list` 出现 `412`/`429` 时整轮导入直接 `failed`，剩余收藏夹短路不再发请求，避免在已被限流的端点上继续加压
@@ -148,7 +149,7 @@
 - **整理闭环口径**：`POST .../suggestions` 写建议，`PUT .../decision/confirm` 写确认。没有暂不处理。
 - **稍后再看口径**：导入默认 `scope=all`（收藏夹 + toview）；左栏 / 右栏只展示 pending；`PUT .../transfer` 只写 `watch_later_state`，不写回 B 站、不写 `source_folder_items`；本期不做 `defer`。
 - **前端工程形态**：pnpm workspace（`apps/*`），根目录统一 `pnpm install` 与 lockfile；`apps/web` 用 Vite + React 19 + antd 6 + TypeScript（strict），开发期 `/api` 由 Vite proxy 透传到 `localhost:3001`，前端一律写相对路径以避开 CORS
-- **工作区选中态口径**：默认选中用 `pickedContainerId ?? sidebar.defaultContainerId` 在渲染期收口，不用 `useEffect` 回写默认值——避免用户已点选后被 effect 覆盖的竞态；1.16 右栏只渲染容器头部与占位，不提前请求 `container view`
+- **工作区选中态口径**：默认选中用 `pickedContainerId ?? sidebar.defaultContainerId` 在渲染期收口，不用 `useEffect` 回写默认值——避免用户已点选后被 effect 覆盖的竞态；若 `pickedContainerId` 已不在当前 sidebar（刷新 `gone`、重新导入后夹失效），视为未点选并回落 `defaultContainerId`；左栏搜索滤掉当前项不算消失；1.16 右栏只渲染容器头部与占位，不提前请求 `container view`
 - **冷启动判定口径**：直接复用 `GET /api/imports/latest`；`404` 视为从未导入过，其余状态都视为已有导入记录，不额外新增初始化状态接口；1.17 已按此把首页串成「导入 → 关键收藏夹 → 收藏夹说明 → 工作区」
 - **初始化分流优先级**：先看本地是否已有来源收藏夹，再看最近一次导入状态。这样最近一次导入恰好 `running` / `failed` 时，不会把已经可读的工作区误拦在外面
 - **收藏夹说明完成态口径**：`purpose.trim()` 非空即完成。Agent 只草拟 `includeTopics` / `excludeTopics`。

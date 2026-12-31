@@ -243,6 +243,7 @@ GET /api/workspace/sidebar
 
 - 分区顺序固定：`watch_later -> key_folders -> folders`
 - 关键收藏夹与普通收藏夹都沿用 `source_folders` 在最近一次导入快照中的顺序
+- 只展示 `source_folders.is_active = 1` 的收藏夹；平台已删除、本地已软失效的夹不出现在左栏
 - `key_folders` 只是对原顺序做过滤，不重新排序
 
 这样用户在原型和新工作区里看到的收藏夹主顺序是一致的。

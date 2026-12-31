@@ -151,7 +151,7 @@ function findFolderContainerRow(containerId, mid) {
         FROM ${TABLES.sourceFolders} AS f
         LEFT JOIN ${TABLES.keyFolders} AS k ON k.folder_id = f.id
         LEFT JOIN ${TABLES.folderProfiles} AS p ON p.folder_id = f.id
-        WHERE f.id = $containerId AND f.source_mid = $sourceMid
+        WHERE f.id = $containerId AND f.source_mid = $sourceMid AND f.is_active = 1
     `).get({ containerId, sourceMid: mid })
 }
 

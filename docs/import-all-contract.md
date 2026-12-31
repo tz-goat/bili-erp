@@ -157,13 +157,16 @@ interface ImportModule {
 
 每次导入都产生一次新的 run，不会复用上一次。执行逻辑是：
 
-1. 收藏夹按 `(source_type, source_mid, source_folder_id)` 更新或插入，并刷新 `latest_import_run_id`
+1. 收藏夹按 `(source_type, source_mid, source_folder_id)` 更新或插入，刷新 `latest_import_run_id`，并把 `is_active` 置为 1
 2. 收藏项按 `(source_type, source_video_id)` 更新或插入
 3. 归属关系按 `(folder_id, item_id)` 更新或插入，把 `last_seen_import_run_id` 置为本次 run，`is_active` 置为 1
 4. 全部走完后，把 `last_seen_import_run_id` 不等于本次 run 的归属关系置为 `is_active = 0`
+5. 当本轮包含收藏夹导入（`scope=folders` 或 `all`）且成功收口时，把 `latest_import_run_id` 不等于本次 run 的收藏夹置为 `is_active = 0`（平台已删除的夹从左栏消失，行仍保留）
 
-第 4 步是关键：它把「这次没再看到」翻译成「已经从该收藏夹移出」，
+第 4、5 步是关键：它们把「这次没再看到」翻译成「已从快照失效」，
 而不是物理删除。这样既保留了历史，也让二期的写回对账和建议逻辑有据可依。
+
+单夹拉取失败的本轮仍会先 upsert 收藏夹并刷新 `latest_import_run_id`，因此**不会**被第 5 步误标失效。仅 `scope=watch_later` 时不执行第 5 步。
 
 **本地增强数据一律不动。** 导入只写 `source_*` 表，
 不碰 `key_folders`、`folder_profiles`、`item_decisions`、`item_suggestions`。

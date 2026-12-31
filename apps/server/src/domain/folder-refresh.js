@@ -5,6 +5,7 @@
 export const FOLDER_REFRESH_OUTCOME = {
     ok: 'ok',
     okEmpty: 'ok_empty',
+    gone: 'gone',
     failed: 'failed'
 }
 

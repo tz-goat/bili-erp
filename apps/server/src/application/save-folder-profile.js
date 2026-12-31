@@ -88,7 +88,9 @@ function resolveCompletedAt({ profileCompleted, previousCompletedAt, now }) {
 }
 
 function folderExists(database, folderId) {
-    const row = database.prepare(`SELECT 1 AS found FROM ${TABLES.sourceFolders} WHERE id = ?`).get(folderId)
+    const row = database.prepare(`
+        SELECT 1 AS found FROM ${TABLES.sourceFolders} WHERE id = ? AND is_active = 1
+    `).get(folderId)
     return Boolean(row)
 }
 

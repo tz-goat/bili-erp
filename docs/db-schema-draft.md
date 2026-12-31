@@ -82,6 +82,7 @@
 - `media_count`
 - `attr`
 - `latest_import_run_id`
+- `is_active`（本地软失效：`1` 仍属当前快照，`0` 平台侧已删除或本轮未再见到）
 - `raw_json`
 
 #### `source_items`

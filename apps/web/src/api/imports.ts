@@ -51,7 +51,7 @@ export function fetchImportSchedule() {
     return request<ImportScheduleInfo>('/api/imports/schedule')
 }
 
-export type FolderRefreshOutcome = 'ok' | 'ok_empty' | 'failed'
+export type FolderRefreshOutcome = 'ok' | 'ok_empty' | 'gone' | 'failed'
 
 export type FolderRefreshResult = {
     runId: string

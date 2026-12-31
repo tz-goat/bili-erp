@@ -51,7 +51,7 @@ export async function getWorkspaceSidebar({ mid = DEFAULT_BILI_MID } = {}) {
  * 左栏只需要「可见条目数」和「待处理数」，所以聚合直接在这条查询里算好，
  * 避免把 source_folder_items × item_decisions 的 join 细节漏到路由层。
  * 排序以导入时记下的 sort_order 为准，保证与平台顺序一致；
- * 没有顺序记录的（例如平台已删除、本地留存的残影）统一排到最后。
+ * 失效收藏夹（is_active = 0）不进入左栏；sort_order 仅对仍有效的夹排序。
  */
 function listFolderRows(mid) {
     return getDatabase().prepare(`
@@ -77,7 +77,7 @@ function listFolderRows(mid) {
         LEFT JOIN ${TABLES.sourceFolderItems} AS sfi
             ON sfi.folder_id = f.id AND sfi.is_active = 1
         LEFT JOIN ${TABLES.itemDecisions} AS d ON d.item_id = sfi.item_id
-        WHERE f.source_mid = $sourceMid
+        WHERE f.source_mid = $sourceMid AND f.is_active = 1
         GROUP BY f.id
         ORDER BY f.sort_order IS NULL, f.sort_order ASC, f.rowid ASC
     `).all({

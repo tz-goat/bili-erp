@@ -102,6 +102,30 @@ describe('refreshSingleFolder', () => {
         assert.equal(readFolderTitle(), '外部改名')
     })
 
+    test('上游 11010 时标记收藏夹失效并返回 gone', async () => {
+        insertFolder()
+        insertStaleMembership()
+        fetchFolderInfo = async () => {
+            throw new Error('upstream code=11010 message=您访问的内容不存在')
+        }
+
+        const result = await refreshSingleFolder({
+            mid: MID,
+            folderId: FOLDER_ID,
+            fetchFolderMedias: async () => {
+                throw new Error('should not be called')
+            },
+            fetchFolderInfo
+        })
+
+        assert.equal(result.outcome, FOLDER_REFRESH_OUTCOME.gone)
+        assert.equal(
+            getDatabase().prepare(`SELECT is_active FROM ${TABLES.sourceFolders} WHERE id = ?`).get(FOLDER_ID).is_active,
+            0
+        )
+        assert.equal(countActiveMemberships(), 0)
+    })
+
     test('拉取元数据失败时判 failed，且不做软失效', async () => {
         insertFolder()
         insertStaleMembership()

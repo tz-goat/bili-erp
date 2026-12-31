@@ -26,7 +26,7 @@ const POLL_INTERVAL_MS = 1500
 
 /**
  * 工作区页面：左栏导航 + 右栏明细的双栏骨架。
- * 选中态在这里收口——用户点过就用他点的，没点过就回落到后端给的默认容器。
+ * 选中态在这里收口——用户点过且该容器仍在左栏就用他点的，否则回落到后端给的默认容器。
  * 「重新导入」挂在工作区顶栏，让已有库也能补稍后再看数据。
  */
 export function WorkspacePage() {
@@ -36,8 +36,12 @@ export function WorkspacePage() {
     const [reimportError, setReimportError] = useState<string | null>(null)
     const pollTimerRef = useRef<number | null>(null)
 
-    const selectedContainerId = pickedContainerId ?? sidebar?.defaultContainerId ?? null
     const containers = sidebar?.sections.flatMap((section) => section.items) ?? []
+    // 刷新 gone / 重新导入后夹可能从左栏消失；picked 仍指向旧 id 时按未点选处理，避免右栏空态。
+    const pickedStillVisible =
+        pickedContainerId != null && containers.some((item) => item.id === pickedContainerId)
+    const selectedContainerId =
+        (pickedStillVisible ? pickedContainerId : null) ?? sidebar?.defaultContainerId ?? null
     const selectedContainer = containers.find((item) => item.id === selectedContainerId) ?? null
     const keyFolderIds =
         sidebar?.sections.find((section) => section.id === 'key_folders')?.items.map((item) => item.id) ?? []
