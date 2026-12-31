@@ -75,6 +75,7 @@ export const SCHEMA = {
             attr: 'INTEGER',
             sort_order: 'INTEGER', // 平台返回列表里的下标，仅用于左栏排序，不参与业务判断
             latest_import_run_id: 'TEXT REFERENCES import_runs(id)',
+            is_active: 'INTEGER NOT NULL DEFAULT 1',
             raw_json: 'TEXT',
             created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
             updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
