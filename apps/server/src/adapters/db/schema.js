@@ -20,7 +20,10 @@ export const TABLES = {
     watchLaterState: 'watch_later_state',
     syncIntents: 'sync_intents',
     syncAttempts: 'sync_attempts',
-    exploreDailySnapshots: 'explore_daily_snapshots'
+    exploreDailySnapshots: 'explore_daily_snapshots',
+    explorePlaybackBindings: 'explore_playback_bindings',
+    explorePlaybackPreviews: 'explore_playback_previews',
+    explorePlaybackRuns: 'explore_playback_runs'
 }
 
 /**
@@ -275,6 +278,58 @@ export const SCHEMA = {
         },
         indexes: [
             'CREATE INDEX IF NOT EXISTS idx_explore_daily_snapshots_day ON explore_daily_snapshots(day_key)'
+        ]
+    },
+
+    [TABLES.explorePlaybackBindings]: {
+        purpose: '探索连播专用私密收藏夹绑定',
+        columns: {
+            source_mid: 'TEXT PRIMARY KEY',
+            source_media_id: 'TEXT NOT NULL',
+            local_folder_id: 'TEXT',
+            title: "TEXT NOT NULL DEFAULT '今日放映'",
+            bind_state: "TEXT NOT NULL DEFAULT 'bound'",
+            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        },
+        indexes: [
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_explore_playback_bindings_media ON explore_playback_bindings(source_media_id)'
+        ]
+    },
+
+    [TABLES.explorePlaybackPreviews]: {
+        purpose: '用户确认前的连播预览快照',
+        columns: {
+            id: 'TEXT PRIMARY KEY',
+            source_mid: 'TEXT NOT NULL',
+            item_ids_json: 'TEXT NOT NULL',
+            snapshot_json: 'TEXT NOT NULL',
+            remote_baseline_json: 'TEXT NOT NULL',
+            diff_json: 'TEXT NOT NULL',
+            expires_at: 'TEXT NOT NULL',
+            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        },
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_explore_playback_previews_mid ON explore_playback_previews(source_mid)'
+        ]
+    },
+
+    [TABLES.explorePlaybackRuns]: {
+        purpose: '单次连播同步执行记录',
+        columns: {
+            id: 'TEXT PRIMARY KEY',
+            preview_id: 'TEXT NOT NULL UNIQUE REFERENCES explore_playback_previews(id)',
+            source_mid: 'TEXT NOT NULL',
+            status: "TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'needs_review'))",
+            phase: 'TEXT',
+            playlist_url: 'TEXT',
+            error_message: 'TEXT',
+            writes_json: 'TEXT',
+            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        },
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_explore_playback_runs_mid ON explore_playback_runs(source_mid)'
         ]
     },
 

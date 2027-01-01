@@ -8,9 +8,13 @@ import {
 } from './auth-lock.js'
 import { waitForGlobalRequestSlot } from './request-pacing.js'
 
+const FOLDER_ADD_URL = 'https://api.bilibili.com/x/v3/fav/folder/add'
 const FOLDER_EDIT_URL = 'https://api.bilibili.com/x/v3/fav/folder/edit'
+const RESOURCE_DEAL_URL = 'https://api.bilibili.com/x/v3/fav/resource/deal'
 const RESOURCE_MOVE_URL = 'https://api.bilibili.com/x/v3/fav/resource/move'
 const RESOURCE_BATCH_DEL_URL = 'https://api.bilibili.com/x/v3/fav/resource/batch-del'
+const RESOURCE_SORT_URL = 'https://api.bilibili.com/x/v3/fav/resource/sort'
+const BILI_ALREADY_FAV_CODE = 11201
 
 const BILI_CONTENT_MISSING_CODE = 11010
 
@@ -28,6 +32,59 @@ export class BiliWriteError extends Error {
 
 export function isBiliContentMissingError(error) {
     return error instanceof BiliWriteError && error.code === BILI_CONTENT_MISSING_CODE
+}
+
+export function isBiliAlreadyFavError(error) {
+    return error instanceof BiliWriteError && error.code === BILI_ALREADY_FAV_CODE
+}
+
+/** 新建收藏夹；data.id 即后续 media_id。 */
+export async function addFolder({ title, intro = '', privacy = 1 }) {
+    const form = new URLSearchParams({
+        title,
+        intro,
+        privacy: String(privacy),
+        csrf: requireCsrf(),
+        platform: 'web'
+    })
+    return postBiliWriteForm(FOLDER_ADD_URL, form)
+}
+
+/** 复制式添加：不改变原夹归属。 */
+export async function dealAddToFolder({ avid, mediaId }) {
+    const form = new URLSearchParams({
+        rid: String(avid),
+        type: '2',
+        add_media_ids: String(mediaId),
+        csrf: requireCsrf(),
+        platform: 'web'
+    })
+    return postBiliWriteForm(RESOURCE_DEAL_URL, form)
+}
+
+/** 收藏夹内调序；sort 为逗号分隔的操作段。 */
+export async function sortFolderResources({ mediaId, sort }) {
+    const form = new URLSearchParams({
+        media_id: String(mediaId),
+        sort,
+        csrf: requireCsrf(),
+        platform: 'web'
+    })
+    return postBiliWriteForm(RESOURCE_SORT_URL, form)
+}
+
+export async function batchRemoveResources({ mediaId, avids }) {
+    if (avids.length === 0) {
+        return null
+    }
+
+    const form = new URLSearchParams({
+        media_id: String(mediaId),
+        resources: avids.map((avid) => `${String(avid)}:2`).join(','),
+        csrf: requireCsrf(),
+        platform: 'web'
+    })
+    return postBiliWriteForm(RESOURCE_BATCH_DEL_URL, form)
 }
 
 /**

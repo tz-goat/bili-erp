@@ -25,6 +25,7 @@ import {
 import { findRunningImportByMid as findRunningImportByMidShared } from './import-run-queries.js'
 import { reconcilePendingIntents } from './reconcile-pending-intents.js'
 import { mapWithConcurrencyLimit } from './request-pool.js'
+import { assertPlatformWriteAvailable } from './platform-write-guard.js'
 
 const runningImports = new Map()
 
@@ -41,6 +42,12 @@ export async function startImport({ mid, scope = DEFAULT_IMPORT_SCOPE }) {
     }
 
     migrateDatabase()
+
+    const writeBusy = assertPlatformWriteAvailable()
+
+    if (writeBusy.error === 'playback_sync_running') {
+        return { error: writeBusy.error }
+    }
 
     const runningRun = findRunningImportByMid(mid)
     if (runningRun) {
@@ -129,6 +136,12 @@ export async function refreshSingleFolder({
     fetchFolderInfo: fetchFolderInfoFn = fetchFolderInfo
 } = {}) {
     migrateDatabase()
+
+    const writeBusy = assertPlatformWriteAvailable()
+
+    if (writeBusy.error === 'playback_sync_running') {
+        return { error: writeBusy.error }
+    }
 
     const runningRun = findRunningImportByMid(mid)
     if (runningRun) {

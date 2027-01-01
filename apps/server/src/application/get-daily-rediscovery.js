@@ -8,9 +8,10 @@ import {
     buildExcludeBindings,
     buildInBindings,
     buildMembershipSql,
-    resolveDefaultExcludeSourceFolderIds,
+    resolveExploreExcludeSourceFolderIds,
     resolveExploreMid
 } from './explore-inventory-core.js'
+import { INVALID_SAMPLE_TITLE } from '../domain/agent-classify.js'
 import { listExploreInventoryRowsForDaily } from './search-explore-inventory.js'
 import {
     createSeededRandom,
@@ -28,7 +29,7 @@ export async function getDailyRediscovery({ mid = DEFAULT_BILI_MID, dayKey = get
     migrateDatabase()
 
     const normalizedMid = resolveExploreMid(mid)
-    const excludeSourceFolderIds = resolveDefaultExcludeSourceFolderIds([])
+    const excludeSourceFolderIds = resolveExploreExcludeSourceFolderIds(normalizedMid, [])
     const database = getDatabase()
     const snapshot = database.prepare(`
         SELECT day_key, item_ids_json
@@ -64,7 +65,7 @@ function pickDailyItemIds({ mid, dayKey, excludeSourceFolderIds }) {
         mid,
         excludeSourceFolderIds,
         favBeforeDate: cutoffDate
-    })
+    }).filter((row) => row.title !== INVALID_SAMPLE_TITLE)
 
     if (candidates.length === 0) {
         return []
@@ -147,13 +148,17 @@ function loadDailyItems({ itemIds, mid, excludeSourceFolderIds }) {
         WHERE i.id IN (${placeholders})
           AND inv.earliest_fav_time IS NOT NULL
           AND substr(inv.earliest_fav_time, 1, 10) <= $favBeforeDate
+          AND TRIM(i.title) != ''
+          AND i.title != $invalidTitle
           AND i.source_bvid IS NOT NULL
           AND TRIM(i.source_bvid) != ''
+          AND i.duration_seconds > 0
         ORDER BY inv.earliest_fav_time ASC, i.id ASC
     `).all({
         sourceMid: mid,
         pendingStatus: WATCH_LATER_STATUS.pending,
         favBeforeDate: cutoffDate,
+        invalidTitle: INVALID_SAMPLE_TITLE,
         ...buildExcludeBindings(excludeSourceFolderIds),
         ...bindings
     })

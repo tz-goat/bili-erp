@@ -17,7 +17,7 @@ import {
     buildExcludeBindings,
     buildInBindings,
     buildMembershipSql,
-    resolveDefaultExcludeSourceFolderIds,
+    resolveExploreExcludeSourceFolderIds,
     resolveExploreMid
 } from './explore-inventory-core.js'
 
@@ -28,24 +28,29 @@ export async function searchExploreInventory(rawFilters = {}, { mid = DEFAULT_BI
     migrateDatabase()
 
     const filters = parseExploreSearchInput(rawFilters)
-    const excludeSourceFolderIds = resolveDefaultExcludeSourceFolderIds(filters.excludeSourceFolderIds)
     const normalizedMid = resolveExploreMid(mid)
+    const excludeSourceFolderIds = resolveExploreExcludeSourceFolderIds(normalizedMid, filters.excludeSourceFolderIds)
 
     if (!hasExploreSearchCriteria({ ...filters, excludeSourceFolderIds: [] })) {
         return { ...createEmptyExploreSearchView(), error: 'missing_criteria' }
     }
 
-    const { whereSql, params, orderSql } = buildSearchSql(filters, {
+    const { whereSql, whereParams, orderSql, orderParams } = buildSearchSql(filters, {
         mid: normalizedMid,
         excludeSourceFolderIds
     })
 
     const { inventoryCte } = buildMembershipSql({ excludeSourceFolderIds })
     const database = getDatabase()
-    const baseBindings = buildExploreBindings({
+    const whereBindings = buildExploreBindings({
         mid: normalizedMid,
         excludeSourceFolderIds,
-        params
+        params: whereParams
+    })
+    const listBindings = buildExploreBindings({
+        mid: normalizedMid,
+        excludeSourceFolderIds,
+        params: { ...whereParams, ...orderParams }
     })
 
     const countRow = database.prepare(`
@@ -54,7 +59,7 @@ export async function searchExploreInventory(rawFilters = {}, { mid = DEFAULT_BI
         FROM item_inventory AS inv
         JOIN ${TABLES.sourceItems} AS i ON i.id = inv.item_id
         ${whereSql}
-    `).get(baseBindings)
+    `).get(whereBindings)
 
     const total = Number(countRow?.total) || 0
     const offset = (filters.page - 1) * filters.pageSize
@@ -74,7 +79,7 @@ export async function searchExploreInventory(rawFilters = {}, { mid = DEFAULT_BI
         ORDER BY ${orderSql}
         LIMIT $pageSize OFFSET $offset
     `).all({
-        ...baseBindings,
+        ...listBindings,
         pageSize: filters.pageSize,
         offset
     })
@@ -105,7 +110,7 @@ export function listExploreInventoryRowsForDaily({
     migrateDatabase()
 
     const normalizedMid = resolveExploreMid(mid)
-    const excludes = resolveDefaultExcludeSourceFolderIds(excludeSourceFolderIds)
+    const excludes = resolveExploreExcludeSourceFolderIds(mid, excludeSourceFolderIds)
     const { inventoryCte } = buildMembershipSql({ excludeSourceFolderIds: excludes })
     const database = getDatabase()
 
@@ -203,25 +208,26 @@ function buildSearchSql(filters, { mid, excludeSourceFolderIds }) {
         params.favTo = filters.favTo
     }
 
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+    const orderParams = {}
+    const orderParts = ['inv.earliest_fav_time DESC', 'i.id ASC']
     const exactBv = guessExactBvid(filters.q)
+
     if (exactBv) {
-        params.exactBv = exactBv.toLowerCase()
+        orderParams.exactBv = exactBv.toLowerCase()
+        orderParts.unshift('CASE WHEN lower(i.source_bvid) = $exactBv THEN 0 ELSE 1 END')
     }
 
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
-    const orderSql = [
-        exactBv ? `CASE WHEN lower(i.source_bvid) = $exactBv THEN 0 ELSE 1 END` : null,
-        filters.tokens.length > 0
-            ? `CASE
-                WHEN i.title LIKE $like_0 ESCAPE '\\' OR i.upper_name LIKE $like_0 ESCAPE '\\' THEN 0
-                ELSE 1
-               END`
-            : null,
-        'inv.earliest_fav_time DESC',
-        'i.id ASC'
-    ].filter(Boolean).join(', ')
+    if (filters.tokens.length > 0) {
+        orderParts.unshift(`CASE
+            WHEN i.title LIKE $like_0 ESCAPE '\\' OR i.upper_name LIKE $like_0 ESCAPE '\\' THEN 0
+            ELSE 1
+           END`)
+    }
 
-    return { whereSql, params, orderSql, mid, excludeSourceFolderIds }
+    const orderSql = orderParts.join(', ')
+
+    return { whereSql, whereParams: params, orderParams, orderSql, mid, excludeSourceFolderIds }
 }
 
 function buildExploreBindings({ mid, excludeSourceFolderIds, params }) {

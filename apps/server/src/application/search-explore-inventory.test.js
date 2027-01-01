@@ -26,6 +26,19 @@ describe('searchExploreInventory', () => {
         assert.equal(result.error, 'missing_criteria')
     })
 
+    test('完整 BV 搜索时计数查询不绑定排序参数', async () => {
+        const folder = seedFolder({ sourceFolderId: '20', title: 'BV夹' })
+        const match = insertItem({ sourceVideoId: '9001', sourceBvid: 'BV1xx411c7mD', title: '目标', upperName: 'up' })
+        const noise = insertItem({ sourceVideoId: '9002', sourceBvid: 'BVother', title: '噪声', upperName: 'up' })
+        linkItem(folder, match)
+        linkItem(folder, noise)
+
+        const result = await searchExploreInventory({ q: 'BV1xx411c7mD', page: 1, pageSize: 10 })
+
+        assert.equal(result.pagination.total, 1)
+        assert.equal(result.items[0].id, match)
+    })
+
     test('跨夹去重且空格分词跨字段 AND', async () => {
         const shenzhen = seedFolder({ sourceFolderId: '11', title: '深圳漫游' })
         const other = seedFolder({ sourceFolderId: '12', title: '其他' })
@@ -88,13 +101,14 @@ function seedFolder({ sourceFolderId, title }) {
     return folderId
 }
 
-function insertItem({ sourceVideoId, title, upperName = 'up', intro = '' }) {
+function insertItem({ sourceVideoId, sourceBvid, title, upperName = 'up', intro = '' }) {
     const itemId = `item_${sourceVideoId}`
+    const bvid = sourceBvid ?? sourceVideoId
     getDatabase().prepare(`
         INSERT INTO ${TABLES.sourceItems} (
             id, source_video_id, source_bvid, title, intro, upper_name, duration_seconds, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, 120, ?, ?)
-    `).run(itemId, sourceVideoId, sourceVideoId, title, intro, upperName, NOW, NOW)
+    `).run(itemId, sourceVideoId, bvid, title, intro, upperName, NOW, NOW)
     return itemId
 }
 

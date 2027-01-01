@@ -1,5 +1,6 @@
 import { TABLES } from '../adapters/db/schema.js'
 import { DEFAULT_BILI_MID } from '../config/env.js'
+import { getDatabase } from '../adapters/db/sqlite.js'
 
 /**
  * 探索库存的成员关系：有效收藏夹归属 + 待处理稍后再看。
@@ -90,6 +91,35 @@ export function buildInBindings(values, prefix) {
     }
 
     return { placeholders, bindings }
+}
+
+export function getPlaybackBindingMediaId(mid = DEFAULT_BILI_MID) {
+    const row = getDatabase().prepare(`
+        SELECT source_media_id
+        FROM ${TABLES.explorePlaybackBindings}
+        WHERE source_mid = ?
+    `).get(resolveExploreMid(mid))
+
+    return row?.source_media_id ? String(row.source_media_id) : null
+}
+
+export function getPlaybackBinding(mid = DEFAULT_BILI_MID) {
+    return getDatabase().prepare(`
+        SELECT source_mid, source_media_id, local_folder_id, title, bind_state
+        FROM ${TABLES.explorePlaybackBindings}
+        WHERE source_mid = ?
+    `).get(resolveExploreMid(mid)) || null
+}
+
+export function resolveExploreExcludeSourceFolderIds(mid = DEFAULT_BILI_MID, extra = []) {
+    const bindingMediaId = getPlaybackBindingMediaId(mid)
+    const merged = [...extra]
+
+    if (bindingMediaId) {
+        merged.push(bindingMediaId)
+    }
+
+    return resolveDefaultExcludeSourceFolderIds(merged)
 }
 
 export function resolveDefaultExcludeSourceFolderIds(extra = []) {

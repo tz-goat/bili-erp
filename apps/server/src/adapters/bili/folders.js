@@ -81,6 +81,44 @@ export async function fetchAllFolderItems(mediaId) {
  * 读取单个收藏夹的最新元数据（标题、简介、数量等）。
  * 单夹刷新必须先调用它，不能复用本地 raw_json，否则外部改名无法刷新进来。
  */
+/** 原生播单顺序；与 resource/list?order=mtime 可能不同。 */
+export async function fetchMedialistFolderPage(mediaId, pageSize = 40) {
+    const query = new URLSearchParams({
+        type: '3',
+        biz_id: String(mediaId),
+        ps: String(pageSize),
+        direction: 'false',
+        otype: '2'
+    })
+
+    const body = await fetchBiliJson(`https://api.bilibili.com/x/v2/medialist/resource/list?${query.toString()}`)
+    if (!body.data?.media_list) {
+        return []
+    }
+
+    return body.data.media_list.map((media) => String(media.id))
+}
+
+export async function fetchAllMedialistFolderItems(mediaId) {
+    const items = []
+    let pageSize = 40
+
+    for (let attempt = 0; attempt < IMPORT_MAX_PAGES_PER_FOLDER; attempt += 1) {
+        if (attempt > 0) {
+            await waitBeforeNextPage()
+        }
+
+        const pageItems = await fetchMedialistFolderPage(mediaId, pageSize)
+        items.push(...pageItems)
+
+        if (pageItems.length < pageSize) {
+            return items
+        }
+    }
+
+    throw new Error(`exceeded max pages while reading medialist folder: mediaId=${mediaId}`)
+}
+
 export async function fetchFolderInfo(mediaId) {
     const body = await fetchBiliJson(`https://api.bilibili.com/x/v3/fav/folder/info?media_id=${encodeURIComponent(mediaId)}`)
     if (!body.data) {
