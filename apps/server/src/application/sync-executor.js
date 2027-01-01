@@ -7,6 +7,7 @@ import { isBiliAuthRequiredError } from '../adapters/bili/auth-lock.js'
 import { getRetryDelayMs, isRetryableBiliError, isThrottledBiliError, sleep } from '../adapters/bili/request-pacing.js'
 import { getDatabase, migrateDatabase, withTransaction } from '../adapters/db/sqlite.js'
 import { TABLES } from '../adapters/db/schema.js'
+import { assertPlatformWriteAvailable, setSyncExecutorActive } from './platform-write-guard.js'
 import { FOLDER_REFRESH_OUTCOME } from '../domain/folder-refresh.js'
 import {
     parseMoveInput,
@@ -15,7 +16,6 @@ import {
     resolveSyncIntentStatusFilter,
     SYNC_ERROR_CODE,
     SYNC_FOLDER_NOT_FOUND,
-    SYNC_IMPORT_RUNNING,
     SYNC_INTENT_NOT_ACTIONABLE,
     SYNC_INTENT_NOT_FOUND,
     SYNC_INTENT_OP_TYPE,
@@ -353,16 +353,20 @@ export async function runPendingSyncIntents({ writer = defaultWriter, sleepFn = 
         return { error: SYNC_RUN_ALREADY_RUNNING }
     }
 
-    if (hasRunningImport()) {
-        return { error: SYNC_IMPORT_RUNNING }
+    const writeBusy = assertPlatformWriteAvailable()
+
+    if (writeBusy.error) {
+        return { error: writeBusy.error }
     }
 
+    setSyncExecutorActive(true)
     activeRun = executeQueue({ writer, sleepFn })
 
     try {
         return await activeRun
     } finally {
         activeRun = null
+        setSyncExecutorActive(false)
     }
 }
 
@@ -986,16 +990,6 @@ function classifyError(error) {
     }
 
     return SYNC_ERROR_CODE.business
-}
-
-function hasRunningImport() {
-    const row = getDatabase().prepare(`
-        SELECT 1 AS hit FROM ${TABLES.importRuns}
-        WHERE status = 'running'
-        LIMIT 1
-    `).get()
-
-    return Boolean(row)
 }
 
 function markIntentRunning(intentId) {

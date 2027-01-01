@@ -1,0 +1,139 @@
+.explore-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #fafafa;
+}
+
+.explore-page:not(.explore-page--idle) {
+    overflow: hidden;
+}
+
+.explore-page--idle {
+    justify-content: center;
+    align-items: center;
+    padding: 24px;
+}
+
+.explore-hero {
+    width: min(640px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.explore-hero__title {
+    text-align: center;
+    margin: 0 !important;
+    font-weight: 500 !important;
+    color: rgba(0, 0, 0, 0.65);
+}
+
+.explore-actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.explore-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 16px 20px 24px;
+    gap: 12px;
+}
+
+.explore-search-bar {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+}
+
+.explore-meta {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    color: rgba(0, 0, 0, 0.45);
+}
+
+.explore-queue-bar {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 8px 12px;
+    background: #fff;
+    border: 1px solid #f0f0f0;
+    border-radius: 6px;
+}
+
+.explore-diff-list {
+    margin: 0;
+    padding-left: 20px;
+    color: rgba(0, 0, 0, 0.65);
+}
+
+.explore-table-wrap {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid #f0f0f0;
+}
+
+.explore-table-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.explore-table-scroll .ant-table-wrapper {
+    border: none;
+}
+
+.explore-table-scroll .ant-table-thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #fff;
+}
+
+.explore-table-scroll .ant-table-pagination {
+    display: none;
+}
+
+.explore-table-footer {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-top: 1px solid #f0f0f0;
+    background: #fff;
+}
+
+@media (max-width: 640px) {
+    .explore-table-footer {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .explore-table-footer .ant-pagination {
+        justify-content: center;
+    }
+}
+
+@media (max-width: 640px) {
+    .explore-body {
+        padding: 12px;
+    }
+}

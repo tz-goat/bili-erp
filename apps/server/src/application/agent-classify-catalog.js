@@ -1,6 +1,8 @@
 import { getDatabase } from '../adapters/db/sqlite.js'
 import { TABLES } from '../adapters/db/schema.js'
 import { AGENT_FOLDER_SAMPLE_LIMIT, INVALID_SAMPLE_TITLE } from '../domain/agent-classify.js'
+import { getPlaybackBinding } from './explore-inventory-core.js'
+import { DEFAULT_BILI_MID } from '../config/env.js'
 
 /**
  * 从本地快照组装 Agent 分类目录：全夹 + 样本 + 关键夹词表。
@@ -9,6 +11,7 @@ export function loadAgentClassifyCatalog(database = getDatabase()) {
     const folders = database.prepare(`
         SELECT
             f.id AS folder_id,
+            f.source_folder_id,
             f.title AS folder_title,
             f.attr,
             CASE WHEN k.folder_id IS NOT NULL THEN 1 ELSE 0 END AS is_key_folder,
@@ -25,7 +28,21 @@ export function loadAgentClassifyCatalog(database = getDatabase()) {
         folders.map((row) => row.folder_id)
     )
 
-    return folders.map((row) => ({
+    const playbackBinding = getPlaybackBinding(DEFAULT_BILI_MID)
+
+    return folders
+        .filter((row) => {
+            if (!playbackBinding) {
+                return true
+            }
+
+            if (playbackBinding.local_folder_id && row.folder_id === playbackBinding.local_folder_id) {
+                return false
+            }
+
+            return String(row.source_folder_id) !== String(playbackBinding.source_media_id)
+        })
+        .map((row) => ({
         folderId: row.folder_id,
         folderTitle: row.folder_title,
         attr: row.attr,
