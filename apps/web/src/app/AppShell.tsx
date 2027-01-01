@@ -12,7 +12,13 @@ const { Header, Content } = Layout
 const shellStyle = { height: '100vh' }
 const headerStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between' }
 const titleStyle = { color: '#fff', margin: 0 }
-const contentStyle = { overflow: 'hidden' }
+const contentStyle = {
+    overflow: 'hidden',
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column'
+} as const
 const authBadStyle = { color: '#ff4d4f', fontSize: 18 }
 
 type AppShellProps = {

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Alert, Button, Checkbox, Input, Modal, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Pagination, Space, Table, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import { ApiError } from '../../api/client'
@@ -39,7 +39,6 @@ export function ExplorePage() {
     const [error, setError] = useState<string | null>(null)
     const requestSeq = useRef(0)
     const activeSearchParams = useRef<ExploreSearchParams | null>(null)
-
     const queueState = useExplorePlaybackQueue()
     const [drawerOpen, setDrawerOpen] = useState(false)
     const [preview, setPreview] = useState<PlaybackPreviewResponse | null>(null)
@@ -282,6 +281,8 @@ export function ExplorePage() {
 
     const showResults = mode !== 'idle'
     const queueBarVisible = queueState.queue.length > 0
+    const totalCount = pagination?.total ?? items.length
+    const showTableFooter = showResults && (pagination != null || items.length > 0)
 
     return (
         <div className={`explore-page ${showResults ? '' : 'explore-page--idle'}`}>
@@ -367,32 +368,38 @@ export function ExplorePage() {
                     {subtitle && (
                         <div className="explore-meta">
                             <Text type="secondary">{subtitle}</Text>
-                            {pagination ? <Text type="secondary"> · 共 {pagination.total} 条</Text> : null}
                         </div>
                     )}
 
                     {error && <Alert type="error" message={error} showIcon />}
 
                     <div className="explore-table-wrap">
-                        <Table<ExploreItem>
-                            rowKey="id"
-                            size="small"
-                            loading={loading}
-                            columns={columns}
-                            dataSource={items}
-                            pagination={
-                                pagination
-                                    ? {
-                                          current: pagination.page,
-                                          pageSize: pagination.pageSize,
-                                          total: pagination.total,
-                                          showSizeChanger: false,
-                                          onChange: (page) => void handlePageChange(page)
-                                      }
-                                    : false
-                            }
-                            locale={{ emptyText: loading ? '加载中…' : '没有匹配结果' }}
-                        />
+                        <div className="explore-table-scroll">
+                            <Table<ExploreItem>
+                                rowKey="id"
+                                size="small"
+                                loading={loading}
+                                columns={columns}
+                                dataSource={items}
+                                pagination={false}
+                                locale={{ emptyText: loading ? '加载中…' : '没有匹配结果' }}
+                            />
+                        </div>
+                        {showTableFooter && (
+                            <footer className="explore-table-footer">
+                                <Text type="secondary">共 {totalCount} 条</Text>
+                                {pagination ? (
+                                    <Pagination
+                                        size="small"
+                                        current={pagination.page}
+                                        pageSize={pagination.pageSize}
+                                        total={pagination.total}
+                                        showSizeChanger={false}
+                                        onChange={(page) => void handlePageChange(page)}
+                                    />
+                                ) : null}
+                            </footer>
+                        )}
                     </div>
                 </div>
             )}
