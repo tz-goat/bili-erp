@@ -11,6 +11,7 @@ import { createKeyFoldersRoutes } from '../routes/key-folders-routes.js'
 import { createSuggestionRoutes } from '../routes/suggestion-routes.js'
 import { createSyncIntentRoutes } from '../routes/sync-intent-routes.js'
 import { createWatchLaterRoutes } from '../routes/watch-later-routes.js'
+import { createExploreRoutes } from '../routes/explore-routes.js'
 import { createWorkspaceRoutes } from '../routes/workspace-routes.js'
 import { createBiliAuthErrorMiddleware, createBiliAuthRoutes } from '../routes/bili-auth-routes.js'
 import { createBasicAuthMiddleware } from './basic-auth.js'
@@ -38,6 +39,7 @@ export function createApp() {
 
     app.use('/api/imports', createImportRoutes())
     app.use('/api/workspace', createWorkspaceRoutes())
+    app.use('/api/explore', createExploreRoutes())
     // 初始化写入按资源独立挂载，不塞进 workspace 命名空间。
     app.use('/api/key-folders', createKeyFoldersRoutes())
     app.use('/api/folder-profiles', createFolderProfileRoutes())

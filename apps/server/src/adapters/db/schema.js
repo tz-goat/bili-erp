@@ -19,7 +19,8 @@ export const TABLES = {
     itemDecisions: 'item_decisions',
     watchLaterState: 'watch_later_state',
     syncIntents: 'sync_intents',
-    syncAttempts: 'sync_attempts'
+    syncAttempts: 'sync_attempts',
+    exploreDailySnapshots: 'explore_daily_snapshots'
 }
 
 /**
@@ -260,6 +261,20 @@ export const SCHEMA = {
         indexes: [
             'CREATE INDEX IF NOT EXISTS idx_sync_intents_status ON sync_intents(status)',
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_intents_idempotency_active ON sync_intents(idempotency_key) WHERE status IN ('pending', 'running')"
+        ]
+    },
+
+    [TABLES.exploreDailySnapshots]: {
+        purpose: '探索每日重温：按账号保留当日选中的 item_id 列表',
+        columns: {
+            source_mid: 'TEXT PRIMARY KEY',
+            day_key: 'TEXT NOT NULL',
+            item_ids_json: 'TEXT NOT NULL',
+            created_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            updated_at: "TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        },
+        indexes: [
+            'CREATE INDEX IF NOT EXISTS idx_explore_daily_snapshots_day ON explore_daily_snapshots(day_key)'
         ]
     },
 
