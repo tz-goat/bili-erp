@@ -75,7 +75,7 @@ E.1 选定 **A · 居中搜索**。空白首页让用户直接表达意图，查
 
 ### 4.4 固定私密夹与差集同步
 
-通过现有写回意图机制串行处理用户确认的队列快照。空队列、生成未完成、条目重复或校验失败时拒绝写入，包括建夹。手动队列与 Agent 队列使用同一流程。
+用户确认的队列快照经专用 `playback/confirm` 异步执行，与全量导入、同步执行器、连播执行共享平台写入互斥；**不**调用 `/api/sync-intents/run`，避免普通同步重试触发连播。空队列、预览过期、条目重复或校验失败时拒绝写入，包括建夹。手动队列与 Agent 队列（后续）使用同一流程。
 
 1. **绑定**：首次确认时创建一个固定私密夹（建议名「今日放映」）。绑定当前账号与平台返回的完整 `media_id`（收藏夹 `id`，不是 `fid`）。不按名字接管同名夹，不为每次播放新建夹。账号不符、绑定失效、所有权或私密性无法确认时停止，提示重新确认。创建结果不明时先核实，不能盲目重建。
 2. **核对**：以本次确认的有序快照为目标 `T`，写前完整分页重读专用夹当前内容 `R`。读不全不能当作空夹。若发现确认范围外的变更（如手动加入了视频），展示差异并重新确认，不静默移除。
@@ -108,6 +108,12 @@ E.1 选定 **A · 居中搜索**。空白首页让用户直接表达意图，查
 - `GET /api/explore/search`：普通搜索。Query 支持 `q`、`page`（默认 1）、`pageSize`（默认 20，最大 50）、`folderId`（本地夹 id）、`watchLater=true`、`upper`、`durationMin` / `durationMax`、`favFrom` / `favTo`（`YYYY-MM-DD`）、`excludeSourceFolderIds`（平台 `source_folder_id`，逗号分隔）。无 `q` 且无其它筛选时返回 `400` + `explore_search_missing_criteria`；非法区间返回 `explore_search_invalid_range`。
 - 响应：`{ items, pagination }`。`items[]` 含 `id`、`sourceBvid`、`title`、`upper.name`、`durationSeconds`、`durationLabel`、`favTime`、`sources[]`（`type`/`folderId`/`folderTitle`/`favTime`）、`bilibiliUrl`。
 - `POST /api/explore/daily-rediscovery`：按需生成或复用当日重温。响应 `{ dayKey, items[] }`（条目形状同搜索）。同日稳定，失效项移除不补抽。
+
+### 5.2 E.3 HTTP（连播队列）
+
+- `POST /api/explore/playback/preview`：Body `{ itemIds: string[] }`，有序、去重、最多 20 条。只读远端专用夹当前成员，不写 B 站。响应含 `previewId`、`expiresAt`（约 5 分钟）、`isFirstBind`、`folderTitle`（「今日放映」）、`totalDurationSeconds`、`items[]`（`id`/`avid`/`sourceBvid`/`title`/`upperName`/`durationSeconds`）、`diff`（`addAvids`/`removeAvids`/`willSort`/`zeroWrite`）。无效队列 `400` + `playback_queue_invalid`。
+- `POST /api/explore/playback/confirm`：Body `{ previewId }`。过期、基线变化或平台忙返回 `409`（`playback_preview_expired` / `playback_baseline_changed` / `playback_platform_busy`）。接受后 `202` + `{ runId, status: pending }`；重复提交同一 `previewId` 返回原 `runId`。
+- `GET /api/explore/playback/status/:runId`：`status` 为 `pending` | `succeeded` | `failed` | `needs_review`；成功时含 `playlistUrl`（`https://www.bilibili.com/list/ml{media_id}`）。与全量导入、同步执行器、连播执行**互斥**（见 §4.4）；**不**经 `/api/sync-intents/run`。
 
 ## 6. 验收场景
 
