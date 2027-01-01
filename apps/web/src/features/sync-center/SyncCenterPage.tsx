@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Layout, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Space, Table, Tag, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { Link } from 'react-router-dom'
 
 import {
     cancelSyncIntent,
@@ -16,17 +15,7 @@ import { SyncScheduleHint } from './SyncScheduleHint'
 import { pollImportUntilSettled } from './pollImportUntilSettled'
 import { describeSyncError, triggerSyncRunWithFeedback } from './triggerSyncRunWithFeedback'
 
-const { Header, Content } = Layout
-
-const shellStyle = { height: '100vh' } as const
-const headerStyle = {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-} as const
-const titleStyle = { color: '#fff', margin: 0 } as const
-const contentStyle = { overflow: 'auto', background: '#fff' } as const
-const pageStyle = { padding: 24, maxWidth: 1100, margin: '0 auto' } as const
+const pageStyle = { padding: 24, maxWidth: 1100, margin: '0 auto', height: '100%', overflow: 'auto' } as const
 const toolbarStyle = {
     display: 'flex',
     justifyContent: 'space-between',
@@ -269,52 +258,40 @@ export function SyncCenterPage() {
     ).length
 
     return (
-        <Layout style={shellStyle}>
-            <Header style={headerStyle}>
-                <Typography.Title level={4} style={titleStyle}>
-                    视频收藏后台
-                </Typography.Title>
-                <Space size={8}>
-                    <Button size="small" type="primary" loading={reimporting} onClick={() => void handleReimport()}>
+        <div style={pageStyle}>
+            <div style={toolbarStyle}>
+                <div>
+                    <Typography.Title level={3} style={{ margin: 0 }}>
+                        同步中心
+                    </Typography.Title>
+                    <Typography.Text type="secondary">
+                        查看历史、处理失败/冲突；「执行待同步」作兜底。
+                    </Typography.Text>
+                </div>
+                <Space wrap>
+                    <Button size="small" loading={reimporting} onClick={() => void handleReimport()}>
                         重新导入
                     </Button>
                     <SyncScheduleHint schedule={schedule} />
-                    <Link to="/">
-                        <Button size="small">回工作区</Button>
-                    </Link>
+                    <Button
+                        type="primary"
+                        loading={running}
+                        disabled={pendingCount === 0}
+                        onClick={() => void handleRun()}
+                    >
+                        执行待同步{pendingCount > 0 ? `（${pendingCount}）` : ''}
+                    </Button>
                 </Space>
-            </Header>
-            <Content style={contentStyle}>
-                <div style={pageStyle}>
-                    <div style={toolbarStyle}>
-                        <div>
-                            <Typography.Title level={3} style={{ margin: 0 }}>
-                                同步中心
-                            </Typography.Title>
-                            <Typography.Text type="secondary">
-                                查看历史、处理失败/冲突；「执行待同步」作兜底。
-                            </Typography.Text>
-                        </div>
-                        <Button
-                            type="primary"
-                            loading={running}
-                            disabled={pendingCount === 0}
-                            onClick={() => void handleRun()}
-                        >
-                            执行待同步{pendingCount > 0 ? `（${pendingCount}）` : ''}
-                        </Button>
-                    </div>
-                    <Table
-                        rowKey="id"
-                        size="middle"
-                        loading={loading}
-                        pagination={false}
-                        dataSource={items}
-                        columns={columns}
-                    />
-                </div>
-            </Content>
-        </Layout>
+            </div>
+            <Table
+                rowKey="id"
+                size="middle"
+                loading={loading}
+                pagination={false}
+                dataSource={items}
+                columns={columns}
+            />
+        </div>
     )
 }
 

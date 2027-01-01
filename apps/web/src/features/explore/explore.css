@@ -1,0 +1,74 @@
+.explore-page {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #fafafa;
+}
+
+.explore-page--idle {
+    justify-content: center;
+    align-items: center;
+    padding: 24px;
+}
+
+.explore-hero {
+    width: min(640px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.explore-hero__title {
+    text-align: center;
+    margin: 0 !important;
+    font-weight: 500 !important;
+    color: rgba(0, 0, 0, 0.65);
+}
+
+.explore-actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.explore-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 16px 20px 24px;
+    gap: 12px;
+}
+
+.explore-search-bar {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+}
+
+.explore-meta {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    color: rgba(0, 0, 0, 0.45);
+}
+
+.explore-table-wrap {
+    flex: 1;
+    min-height: 0;
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+}
+
+.explore-table-wrap .ant-table-wrapper {
+    background: #fff;
+    border: 1px solid #f0f0f0;
+}
+
+@media (max-width: 640px) {
+    .explore-body {
+        padding: 12px;
+    }
+}

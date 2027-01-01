@@ -2,20 +2,21 @@ import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
-import { AppLayout } from './app/AppLayout'
-import { SyncCenterPage } from './features/sync-center/SyncCenterPage'
+import { ExploreLayout } from './app/ExploreLayout'
+import { SyncLayout } from './app/SyncLayout'
+import { WorkspaceLayout } from './app/WorkspaceLayout'
 
 /**
- * 应用根：antd 中文 + React Router。
- * `/` 工作区；`/sync` 同步中心（Dense table）。
+ * `/` 探索；`/workspace` 整理；`/sync` 同步中心。
  */
 export default function App() {
     return (
         <ConfigProvider locale={zhCN}>
             <BrowserRouter>
                 <Routes>
-                    <Route path="/" element={<AppLayout />} />
-                    <Route path="/sync" element={<SyncCenterPage />} />
+                    <Route path="/" element={<ExploreLayout />} />
+                    <Route path="/workspace" element={<WorkspaceLayout />} />
+                    <Route path="/sync" element={<SyncLayout />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
             </BrowserRouter>

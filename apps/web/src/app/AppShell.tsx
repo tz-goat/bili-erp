@@ -1,11 +1,11 @@
 import { Button, Layout, Space, Typography } from 'antd'
 import { Link } from 'react-router-dom'
+import type { ReactNode } from 'react'
 
 import { BiliQrLoginModal } from '../features/auth/BiliQrLoginModal'
-import { useBiliAuthShell } from '../features/auth/useBiliAuthShell'
-import { InitializationEntry } from '../features/initialization/InitializationEntry'
-import { useInitializationGate } from '../features/initialization/useInitializationGate'
-import { WorkspacePage } from '../features/workspace/WorkspacePage'
+import type { useBiliAuthShell } from '../features/auth/useBiliAuthShell'
+
+type BiliAuthShell = ReturnType<typeof useBiliAuthShell>
 
 const { Header, Content } = Layout
 
@@ -15,24 +15,34 @@ const titleStyle = { color: '#fff', margin: 0 }
 const contentStyle = { overflow: 'hidden' }
 const authBadStyle = { color: '#ff4d4f', fontSize: 18 }
 
-/**
- * 应用外壳：顶部标题 + 内容区。
- * 首页先走初始化入口裁判：从冷启动导入、关键收藏夹、说明录入一路串到工作区，
- * 这样首次使用与日常整理共用同一个壳，但状态分流仍只收口在这一层。
- */
-export function AppLayout() {
-    const gate = useInitializationGate()
-    const auth = useBiliAuthShell()
+type AppShellProps = {
+    active: 'explore' | 'workspace' | 'sync'
+    auth: BiliAuthShell
+    children: ReactNode
+}
 
+export function AppShell({ active, auth, children }: AppShellProps) {
     return (
         <Layout style={shellStyle}>
             <Header style={headerStyle}>
                 <Typography.Title level={4} style={titleStyle}>
                     视频收藏后台
                 </Typography.Title>
-                <Space size={8}>
+                <Space size={8} wrap>
+                    <Link to="/">
+                        <Button size="small" type={active === 'explore' ? 'primary' : 'default'}>
+                            探索
+                        </Button>
+                    </Link>
+                    <Link to="/workspace">
+                        <Button size="small" type={active === 'workspace' ? 'primary' : 'default'}>
+                            工作区
+                        </Button>
+                    </Link>
                     <Link to="/sync">
-                        <Button size="small">同步中心</Button>
+                        <Button size="small" type={active === 'sync' ? 'primary' : 'default'}>
+                            同步中心
+                        </Button>
                     </Link>
                     <Button size="small" onClick={() => void auth.openLoginModal()}>
                         更新登录
@@ -44,9 +54,7 @@ export function AppLayout() {
                     )}
                 </Space>
             </Header>
-            <Content style={contentStyle}>
-                {gate.phase === 'workspace' ? <WorkspacePage /> : <InitializationEntry gate={gate} />}
-            </Content>
+            <Content style={contentStyle}>{children}</Content>
 
             <BiliQrLoginModal
                 open={auth.modalOpen}
