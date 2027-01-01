@@ -54,6 +54,22 @@
     color: rgba(0, 0, 0, 0.45);
 }
 
+.explore-queue-bar {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 8px 12px;
+    background: #fff;
+    border: 1px solid #f0f0f0;
+    border-radius: 6px;
+}
+
+.explore-diff-list {
+    margin: 0;
+    padding-left: 20px;
+    color: rgba(0, 0, 0, 0.65);
+}
+
 .explore-table-wrap {
     flex: 1;
     min-height: 0;

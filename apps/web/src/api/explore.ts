@@ -105,3 +105,69 @@ export function fetchExploreSearch(params: ExploreSearchParams) {
 export function fetchDailyRediscovery() {
     return request<ExploreDailyRediscoveryResponse>('/api/explore/daily-rediscovery', { method: 'POST' })
 }
+
+export type PlaybackDiff = {
+    addAvids: string[]
+    removeAvids: string[]
+    willSort: boolean
+    zeroWrite: boolean
+}
+
+export type PlaybackQueueItem = {
+    id: string
+    avid: string
+    sourceBvid: string
+    title: string
+    upperName: string
+    durationSeconds: number
+}
+
+export type PlaybackPreviewResponse = {
+    previewId: string
+    expiresAt: string
+    isFirstBind: boolean
+    folderTitle: string
+    totalDurationSeconds: number
+    items: PlaybackQueueItem[]
+    diff: PlaybackDiff
+    error?: string
+    reason?: string
+}
+
+export type PlaybackConfirmResponse = {
+    runId: string
+    status: string
+    accepted?: boolean
+    reused?: boolean
+    error?: string
+    reason?: string
+}
+
+export type PlaybackStatusResponse = {
+    runId: string
+    status: string
+    phase: string | null
+    playlistUrl: string | null
+    errorMessage: string | null
+    writes: unknown[]
+    updatedAt: string
+    error?: string
+}
+
+export function postPlaybackPreview(itemIds: string[]) {
+    return request<PlaybackPreviewResponse>('/api/explore/playback/preview', {
+        method: 'POST',
+        body: JSON.stringify({ itemIds })
+    })
+}
+
+export function postPlaybackConfirm(previewId: string) {
+    return request<PlaybackConfirmResponse>('/api/explore/playback/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ previewId })
+    })
+}
+
+export function fetchPlaybackStatus(runId: string) {
+    return request<PlaybackStatusResponse>(`/api/explore/playback/status/${runId}`)
+}
