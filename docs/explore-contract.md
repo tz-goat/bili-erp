@@ -101,7 +101,13 @@ E.1 选定 **A · 居中搜索**。空白首页让用户直接表达意图，查
 3. **流式输出**：依次反馈实际发生的检索动作、候选数量、筛选依据和编排说明。已核验条目逐步入表，完成后给出最终顺序、条数、总时长和目标差额。过程可折叠，不展示内部推理，不伪造进度或统计。
 4. **中断与失败**：区分无结果、取消、超时和模型不可用，不把未完成的生成当作成功队列。模型不可用时，普通搜索、手动组队和每日重温仍可使用。
 
-以上为行为约束；HTTP 路径、流式事件字段、调用上限和超时数值留待接口设计。
+以上为行为约束；Agent 流式事件字段、调用上限和超时数值留待 E.4 接口设计。
+
+### 5.1 E.2 HTTP（已实现）
+
+- `GET /api/explore/search`：普通搜索。Query 支持 `q`、`page`（默认 1）、`pageSize`（默认 20，最大 50）、`folderId`（本地夹 id）、`watchLater=true`、`upper`、`durationMin` / `durationMax`、`favFrom` / `favTo`（`YYYY-MM-DD`）、`excludeSourceFolderIds`（平台 `source_folder_id`，逗号分隔）。无 `q` 且无其它筛选时返回 `400` + `explore_search_missing_criteria`；非法区间返回 `explore_search_invalid_range`。
+- 响应：`{ items, pagination }`。`items[]` 含 `id`、`sourceBvid`、`title`、`upper.name`、`durationSeconds`、`durationLabel`、`favTime`、`sources[]`（`type`/`folderId`/`folderTitle`/`favTime`）、`bilibiliUrl`。
+- `POST /api/explore/daily-rediscovery`：按需生成或复用当日重温。响应 `{ dayKey, items[] }`（条目形状同搜索）。同日稳定，失效项移除不补抽。
 
 ## 6. 验收场景
 
